@@ -11,6 +11,8 @@ interface Props {
   onRename: (id: string, name: string) => void;
   onOpen: (id: string) => void;
   onUngroup: (id: string) => void;
+  selectedCount?: number;
+  onDeleteSelected?: () => void;
 }
 
 function WiresSection({ wires, onDeleteWire }: { wires: WireInfo[]; onDeleteWire: (id: string) => void }) {
@@ -31,10 +33,13 @@ function WiresSection({ wires, onDeleteWire }: { wires: WireInfo[]; onDeleteWire
   );
 }
 
-export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDelete, onRename, onOpen, onUngroup }: Props) {
+export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDelete, onRename, onOpen, onUngroup, selectedCount, onDeleteSelected }: Props) {
   if (!node) {
     return (
       <aside className="panel">
+        {selectedCount != null && selectedCount > 1 && onDeleteSelected && (
+          <button className="danger" onClick={onDeleteSelected}>Delete {selectedCount} blocks</button>
+        )}
         <WiresSection wires={wires} onDeleteWire={onDeleteWire} />
         <h3>Inspector</h3>
         <p className="muted">Select a block to edit it — or click a wire to remove it. Drag new blocks from the palette and wire them freely.</p>
@@ -51,6 +56,9 @@ export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDel
     const count = (node.data.count as number) ?? 0;
     return (
       <aside className="panel">
+        {selectedCount != null && selectedCount > 1 && onDeleteSelected && (
+          <button className="danger" onClick={onDeleteSelected}>Delete {selectedCount} blocks</button>
+        )}
         <WiresSection wires={wires} onDeleteWire={onDeleteWire} />
         <h3 style={{ color: "#e879f9" }}>🗂 Group</h3>
         <label className="field">
@@ -91,6 +99,9 @@ export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDel
 
   return (
     <aside className="panel">
+      {selectedCount != null && selectedCount > 1 && onDeleteSelected && (
+        <button className="danger" onClick={onDeleteSelected}>Delete {selectedCount} blocks</button>
+      )}
       <WiresSection wires={wires} onDeleteWire={onDeleteWire} />
       <h3 style={{ color: meta.color }}>{meta.label} block</h3>
       {fields.length === 0 && <p className="muted">No parameters — just wire it in.</p>}

@@ -732,6 +732,28 @@ function Studio() {
     setSelectedId(null);
   };
 
+  const deleteNodes = (ids: string[]) => {
+    const gone = new Set<string>();
+    const collect = (gid: string) => {
+      masterNodes
+        .filter((m) => m.parentId === gid)
+        .forEach((c) => {
+          gone.add(c.id);
+          if (c.type === "group") collect(c.id);
+        });
+    };
+    ids.forEach((id) => {
+      gone.add(id);
+      if (byId.get(id)?.type === "group") collect(id);
+    });
+    setMasterNodes((ns) => ns.filter((m) => !gone.has(m.id)));
+    setMasterEdges((es) =>
+      es.filter((e) => !gone.has(e.source) && !gone.has(e.target)),
+    );
+    setSelectedId(null);
+    setSelectedIds([]);
+  };
+
   /* ----- backend ----- */
   const graph = () => serialize(masterNodes, masterEdges);
 
@@ -1144,6 +1166,8 @@ function Studio() {
           onRename={renameGroup}
           onOpen={openGroup}
           onUngroup={ungroup}
+          selectedCount={selectedIds.length}
+          onDeleteSelected={() => deleteNodes(selectedIds)}
         />
       </div>
 

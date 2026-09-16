@@ -1,0 +1,39 @@
+{
+  "version": "2.0.0",
+  "command": "echo",
+  "problemMatcher": [],
+  "tasks": [
+    {
+      "label": "Start Frontend",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": {
+        "cwd": "./view"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "new"
+      }
+    },
+    {
+      "label": "Start Backend",
+      "type": "shell",
+      "command": "python -m uvicorn main:app --reload --port 8000",
+      "options": {
+        "cwd": "./engine"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "new"
+      }
+    },
+    {
+      "label": "Run All",
+      "dependsOn": ["Start Frontend", "Start Backend"],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}
