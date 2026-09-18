@@ -106,7 +106,8 @@ export interface ValidateShape {
   kind: string;
   in?: number[];
   out?: number[];
-  nodeParams?: number;
+  /** Per-block trainable parameter count — the wire name from /api/validate. */
+  num_params?: number;
   params?: Record<string, unknown>;
 }
 

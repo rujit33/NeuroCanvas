@@ -58,13 +58,17 @@ class GraphExecutor(nn.Module):
 
         self.key_of = {nid: f"m{idx}" for idx, nid in enumerate(self.order_ids)}
         self.created = nn.ModuleDict()  # lazy conv / linear with real weights
-        self.fixed: Dict[str, nn.Module] = {}
+        # ModuleDict, not a plain dict: registered children inherit .train() /
+        # .eval() / .to(device). Today's activations and pools are parameterless
+        # so state_dict() is unchanged, but a stateful one (BatchNorm, PReLU)
+        # would silently miss those calls.
+        self.fixed = nn.ModuleDict()
         for nid in self.order_ids:
             k = self.kinds[nid]
             if k == "activation":
-                self.fixed[nid] = _act(str(self.params[nid].get("type", "relu")))
+                self.fixed[self.key_of[nid]] = _act(str(self.params[nid].get("type", "relu")))
             elif k == "pool":
-                self.fixed[nid] = _pool(self.params[nid])
+                self.fixed[self.key_of[nid]] = _pool(self.params[nid])
         self.last_shapes: Dict[str, Dict[str, List[int]]] = {}
 
     def _merge(self, tensors: List[torch.Tensor], nid: str) -> torch.Tensor:
@@ -128,9 +132,9 @@ class GraphExecutor(nn.Module):
                 if k == "conv":
                     t = self._conv(nid, t)(t)
                 elif k == "activation":
-                    t = self.fixed[nid](t)
+                    t = self.fixed[self.key_of[nid]](t)
                 elif k == "pool":
-                    t = self.fixed[nid](t)
+                    t = self.fixed[self.key_of[nid]](t)
                 elif k == "flatten":
                     t = t.flatten(1)
                 elif k == "linear":

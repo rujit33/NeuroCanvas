@@ -7,22 +7,32 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
+import re
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Optional
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+from api_errors import validation_error_response as _validation_error_response
 from datasets import DATA_DIR, list_uploads
 from exporter import generate_notebook, generate_python, notebook_to_json
-from graph import Graph, ValidationError, canon, validate_dynamic
+from graph import Graph, canon, validate_dynamic
 from model_builder import validate_pipeline
-from trainer import create_job, job_summary, jobs, list_jobs, run_training, subscribers
+from trainer import (
+    MAX_ACTIVE_JOBS,
+    active_job_count,
+    create_job,
+    job_summary,
+    jobs,
+    list_jobs,
+    start_training,
+    subscribers,
+)
 
 app = FastAPI(title="VisualML Engine", version="0.1.0")
 
@@ -35,6 +45,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+from researchify.router import researchify_router
+
+app.include_router(researchify_router, prefix="/api/researchify")
 
 
 class TrainRequest(BaseModel):
@@ -53,18 +68,6 @@ class ExportRequest(BaseModel):
 def health():
     return {"ok": True, "service": "visualml-engine"}
 
-
-
-def _validation_error_response(e: ValueError):
-    """Backward-compat envelope: detail stays a plain string; structured
-    stage/node/op context rides alongside for new clients."""
-    if isinstance(e, ValidationError):
-        d = e.to_dict()
-        content = {"detail": str(e), "error": d}
-        content.update({k: d[k] for k in
-                        ("stage", "node_id", "op", "expected", "got", "reason", "hint")})
-        return JSONResponse(status_code=400, content=content)
-    return JSONResponse(status_code=400, content={"detail": str(e)})
 
 
 @app.post("/api/validate")
@@ -96,8 +99,11 @@ async def start_train(req: TrainRequest):
         raise HTTPException(400, "save_format must be pt | pth | pkl")
     if req.save_mode not in ("weights_only", "full"):
         raise HTTPException(400, "save_mode must be weights_only | full")
+    if active_job_count() >= MAX_ACTIVE_JOBS:
+        raise HTTPException(
+            429, f"too many trainings in flight (limit {MAX_ACTIVE_JOBS}) — retry shortly")
     job_id = create_job(req.graph.model_dump(), req.epochs, fmt, req.save_mode)
-    asyncio.create_task(run_training(job_id))
+    start_training(job_id)  # keeps a reference so the task is not GC'd mid-run
     return {"job_id": job_id, **job_summary(job_id)}
 
 
@@ -206,20 +212,54 @@ def export_notebook(req: ExportRequest, background: BackgroundTasks):
     return FileResponse(tmp.name, filename="model.ipynb", background=background)
 
 
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024        # compressed zip on the wire
+MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024    # uncompressed, guards zip bombs
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_-]+")
+
+
+def _safe_upload_name(raw: str) -> str:
+    """One path segment, alphanumerics only — `target` is client-supplied."""
+    name = _UNSAFE_NAME.sub("-", Path(str(raw)).name).strip("-.")[:64]
+    return name or "data"
+
+
 @app.post("/api/upload")
 async def upload_dataset(file: UploadFile, target: Optional[str] = None):
     """Upload a zip of <class>/*.png images; returns extracted server path for the input node."""
-    dest_dir = DATA_DIR / "uploads" / (target or Path(file.filename or "data").stem)
+    uploads_root = (DATA_DIR / "uploads").resolve()
+    uploads_root.mkdir(parents=True, exist_ok=True)
+    dest_dir = (uploads_root / _safe_upload_name(target or Path(file.filename or "data").stem))
+    # belt and braces: the name is already sanitised, but never write outside uploads/
+    if not dest_dir.resolve().is_relative_to(uploads_root):
+        raise HTTPException(400, "invalid upload target")
     dest_dir.mkdir(parents=True, exist_ok=True)
-    tmp = dest_dir.with_suffix(".zip.tmp")
-    with open(tmp, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+
+    tmp_file = tempfile.NamedTemporaryFile(
+        delete=False, dir=str(uploads_root), suffix=".zip.tmp")
+    tmp = Path(tmp_file.name)
     try:
+        written = 0
+        while chunk := await file.read(1024 * 1024):
+            written += len(chunk)
+            if written > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    413, f"upload exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+            tmp_file.write(chunk)
+        tmp_file.close()
         with zipfile.ZipFile(tmp) as z:
+            if sum(max(i.file_size, 0) for i in z.infolist()) > MAX_EXTRACTED_BYTES:
+                raise HTTPException(
+                    413, f"archive expands beyond "
+                         f"{MAX_EXTRACTED_BYTES // (1024 * 1024)} MB")
+            # ZipFile.extractall already strips absolute paths and `..` members
             z.extractall(dest_dir)
     except zipfile.BadZipFile:
+        # do not leave an empty directory behind for a rejected upload
+        if not any(dest_dir.iterdir()):
+            dest_dir.rmdir()
         raise HTTPException(400, "file must be a .zip of class folders")
     finally:
+        tmp_file.close()
         tmp.unlink(missing_ok=True)
     return {"path": str(dest_dir.resolve()), "uploads": list_uploads()}
 

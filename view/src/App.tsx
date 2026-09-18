@@ -11,6 +11,7 @@ import ConfigPanel from "./components/ConfigPanel";
 import LogsPanel from "./components/LogsPanel";
 import GroupNode from "./components/GroupNode";
 import MlNode from "./components/MlNode";
+import DiagramModal from "./researchify/DiagramModal";
 import {
   KIND_META,
   PALETTE,
@@ -29,6 +30,25 @@ const nodeTypes = { ml: MlNode, group: GroupNode };
 const DEFAULT_EDGE_OPTIONS = { interactionWidth: 28 };
 let seq = 100;
 let groupCount = 1;
+
+/** Mint `<prefix>-<n>`, skipping ids already on the canvas (imported graphs
+ *  carry ids from whatever counter produced them). */
+function mintId(prefix: string, taken: Set<string>): string {
+  let id = `${prefix}-${seq++}`;
+  while (taken.has(id)) id = `${prefix}-${seq++}`;
+  taken.add(id);
+  return id;
+}
+
+/** Push `seq`/`groupCount` past anything an imported graph already uses. */
+function adoptCounters(nodes: Node[]) {
+  for (const n of nodes) {
+    const m = /-(\d+)$/.exec(n.id);
+    if (m) seq = Math.max(seq, Number(m[1]) + 1);
+    const g = /^Group (\d+)$/.exec(String((n.data as { name?: unknown })?.name ?? ""));
+    if (g) groupCount = Math.max(groupCount, Number(g[1]) + 1);
+  }
+}
 
 /* ---------- master state helpers (groups = parentId membership) ---------- */
 
@@ -144,6 +164,34 @@ function parseGraphFile(text: string): { nodes: Node[]; edges: Edge[] } {
     }
     return { ...v, type } as Node;
   });
+  // group membership is a parentId forest; a dangling or cyclic parentId would
+  // make every ancestor walk (here and in the engine's figure export) misbehave
+  const ids = new Set<string>();
+  for (const n of nodes) {
+    if (ids.has(n.id)) throw new Error(`duplicate node id "${n.id}"`);
+    ids.add(n.id);
+  }
+  const parentOf = new Map<string, string | undefined>();
+  for (const n of nodes) {
+    const pid = (n as Node & { parentId?: unknown }).parentId;
+    if (pid === undefined || pid === null) continue;
+    if (typeof pid !== "string")
+      throw new Error(`node "${n.id}".parentId must be a string`);
+    if (!ids.has(pid))
+      throw new Error(`node "${n.id}".parentId "${pid}" is not a node in this file`);
+    parentOf.set(n.id, pid);
+  }
+  for (const n of nodes) {
+    const seen = new Set<string>();
+    let cur = parentOf.get(n.id);
+    while (cur !== undefined) {
+      if (cur === n.id || seen.has(cur))
+        throw new Error(`group nesting around "${n.id}" is cyclic`);
+      seen.add(cur);
+      cur = parentOf.get(cur);
+    }
+  }
+
   const edges = (doc.edges as unknown[]).map((v, i) => {
     if (
       !isRecord(v) ||
@@ -201,6 +249,7 @@ import ReactFlow, {
   ReactFlowProvider,
   applyEdgeChanges,
   applyNodeChanges,
+  useReactFlow,
   type Connection,
   type EdgeChange,
   type NodeChange,
@@ -239,6 +288,8 @@ function Studio() {
     null,
   );
   const [showGuide, setShowGuide] = useState(false);
+  const [showResearchify, setShowResearchify] = useState(false);
+  const rf = useReactFlow();
   const [guideTab, setGuideTab] = useState<"format" | "nodes">("format");
 
   const byId = useMemo(
@@ -528,9 +579,10 @@ function Studio() {
     const paste = (snap: { nodes: Node[]; roots: string[]; edges: Edge[] }) => {
       const rootSet = new Set(snap.roots);
       const idMap = new Map<string, string>();
+      const taken = new Set(masterNodes.map((n) => n.id));
       for (const n of snap.nodes) {
         const kind = (n.data as { kind?: string }).kind ?? "block";
-        idMap.set(n.id, n.type === "group" ? `g-${seq++}` : `${kind}-${seq++}`);
+        idMap.set(n.id, mintId(n.type === "group" ? "g" : kind, taken));
       }
       const fresh: Node[] = snap.nodes.map((n) => {
         const data = structuredClone(n.data);
@@ -608,22 +660,21 @@ function Studio() {
       e.preventDefault();
       const kind = e.dataTransfer.getData("application/visualml") as NodeKind;
       if (!kind) return;
-      const bounds = wrapRef.current?.getBoundingClientRect();
-      const id = `${kind}-${seq++}`;
+      // node.position is in FLOW space; screen pixels only match it at zoom 1
+      // with no pan, so convert instead of subtracting the container offset.
+      const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+      const id = mintId(kind, new Set(masterNodes.map((n) => n.id)));
       const node: Node = {
         id,
         type: "ml",
-        position: {
-          x: e.clientX - (bounds?.left ?? 0) - 80,
-          y: e.clientY - (bounds?.top ?? 0) - 40,
-        },
+        position: { x: p.x - 80, y: p.y - 40 },
         data: { kind, params: defaultParams(kind) },
       };
       if (scope) (node as Node & { parentId?: string }).parentId = scope;
       setMasterNodes((ns) => [...ns, node]);
       setSelectedId(id);
     },
-    [scope],
+    [scope, rf, masterNodes],
   );
 
   /* ----- grouping ----- */
@@ -641,7 +692,7 @@ function Studio() {
     const pts = inView.map((id) => byId.get(id)!.position);
     const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
     const cy = Math.min(...pts.map((p) => p.y)) - 110;
-    const gid = `g-${seq++}`;
+    const gid = mintId("g", new Set(masterNodes.map((n) => n.id)));
     const name = `Group ${groupCount++}`;
     const proxy: Node = {
       id: gid,
@@ -825,15 +876,15 @@ function Studio() {
           : errRec;
       const warnings = asWarnings(payload?.warnings);
       if (warnings.length) setSummary((s) => (s ? { ...s, warnings } : s));
-      const reason = inner?.reason ?? inner?.message ?? msg;
+      // ValidationError.to_dict() fills every field, so absent context arrives
+      // as "" — `??` would keep it. Fall through on empty strings too.
+      const reason = inner?.reason || inner?.message || msg;
       const hint = inner?.hint ? ` — ${inner.hint}` : "";
       const bits = [
         inner?.stage,
         inner?.op,
-        inner?.expected !== undefined
-          ? `expected ${JSON.stringify(inner.expected)}`
-          : null,
-        inner?.got !== undefined ? `got ${JSON.stringify(inner.got)}` : null,
+        inner?.expected ? `expected ${JSON.stringify(inner.expected)}` : null,
+        inner?.got ? `got ${JSON.stringify(inner.got)}` : null,
       ]
         .filter(Boolean)
         .join(" ");
@@ -936,6 +987,7 @@ function Studio() {
     if (!f) return;
     try {
       const { nodes, edges } = parseGraphFile(await f.text());
+      adoptCounters(nodes);
       setMasterNodes(nodes);
       setMasterEdges(edges);
       setScope(null);
@@ -1023,6 +1075,9 @@ function Studio() {
           </button>
           <button onClick={() => setShowGuide(true)} title="JSON format guide">
             i
+          </button>
+          <button onClick={() => setShowResearchify(true)} title="Export a publication-ready diagram">
+            🖼 Researchify
           </button>
           <input
             ref={fileRef}
@@ -1168,6 +1223,7 @@ function Studio() {
           onUngroup={ungroup}
           selectedCount={selectedIds.length}
           onDeleteSelected={() => deleteNodes(selectedIds)}
+          onNotice={setNotice}
         />
       </div>
 
@@ -1301,6 +1357,15 @@ function Studio() {
             <button onClick={() => setShowGuide(false)}>Close</button>
           </div>
         </div>
+      )}
+
+      {showResearchify && (
+        <DiagramModal
+          nodes={masterNodes}
+          edges={masterEdges}
+          onClose={() => setShowResearchify(false)}
+          onRevealNode={(nid) => revealNode(nid, masterNodes)}
+        />
       )}
 
       <LogsPanel

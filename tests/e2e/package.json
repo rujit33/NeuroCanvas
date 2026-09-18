@@ -1,0 +1,15 @@
+{
+  "name": "visualml-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Browser end-to-end suite for the VisualML studio (Playwright, headed Chrome).",
+  "scripts": {
+    "test": "playwright test",
+    "test:desktop": "playwright test --project=desktop-chrome",
+    "test:mobile": "playwright test --project=iphone-13",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

@@ -28,5 +28,14 @@ engine/data/uploads/
 # notebook exports
 *.ipynb
 
+# deepwork local state
+.slim/deepwork/
+
 # frontend build
 view/dist
+
+# e2e suite artefacts
+tests/e2e/node_modules
+tests/e2e/test-results
+tests/e2e/playwright-report
+tests/e2e/results.json

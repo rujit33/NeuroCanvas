@@ -16,27 +16,37 @@ export function serialize(nodes: Node[], edges: Edge[]) {
   };
 }
 
+/**
+ * Turn a non-2xx response body into an Error.
+ *
+ * A JSON body keeps its structured payload on `err.payload` so callers can
+ * read stage/node_id/hint; anything else (a proxy's HTML 502, an empty body)
+ * becomes a plain message. Never leaks a JSON.parse SyntaxError to the user.
+ */
+export async function httpError(res: Response): Promise<Error> {
+  const txt = await res.text();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(txt);
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed && typeof parsed === "object") {
+    const d = (parsed as { detail?: unknown }).detail ?? txt;
+    const err = new Error(typeof d === "string" ? d : JSON.stringify(d));
+    (err as Error & { payload?: unknown }).payload = parsed;
+    return err;
+  }
+  return new Error(txt.trim() || `HTTP ${res.status} ${res.statusText}`.trim());
+}
+
 export async function postJSON<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${API}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    const txt = await res.text();
-    try {
-      const j = JSON.parse(txt);
-      const d = j.detail ?? txt;
-      // ponytail: keep structured detail on the error for validate() to parse.
-      const err = new Error(typeof d === "string" ? d : JSON.stringify(d));
-      (err as Error & { payload?: unknown }).payload = j;
-      throw err;
-    } catch (e) {
-      if (e instanceof Error && (e as Error & { payload?: unknown }).payload !== undefined) throw e;
-      if (e instanceof Error && (e as Error).message !== txt) throw e;
-      throw new Error(txt || `HTTP ${res.status}`);
-    }
-  }
+  if (!res.ok) throw await httpError(res);
   return res.json() as Promise<T>;
 }
 
@@ -56,7 +66,7 @@ export async function downloadBlob(path: string, body: unknown, filename: string
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw await httpError(res);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

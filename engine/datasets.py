@@ -12,11 +12,11 @@ import os
 import struct
 import urllib.request
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader, TensorDataset, random_split
+from torch.utils.data import DataLoader, Dataset, TensorDataset, random_split
 
 try:
     from PIL import Image
@@ -86,41 +86,84 @@ def _synthetic(n: int, channels: int, image_size: int, num_classes: int) -> Tens
 
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+# Folder names accepted as the held-out split beside train/.
+VAL_DIR_NAMES = ("val", "valid", "validation", "test")
+
+
+def _class_dirs(d: Path) -> List[Path]:
+    return sorted([p for p in d.iterdir() if p.is_dir()], key=lambda p: p.name) if d.is_dir() else []
 
 
 def _has_class_subfolders(d: Path) -> bool:
-    return d.is_dir() and any(p.is_dir() for p in d.iterdir())
+    return bool(_class_dirs(d))
 
 
-def _imagefolder(path: str, image_size: int, grayscale: bool) -> TensorDataset:
-    if not HAS_PIL:
-        raise RuntimeError("Pillow is required for imagefolder datasets (pip install pillow)")
-    root = Path(path).expanduser()
-    if not root.is_dir():
-        raise ValueError(f"dataset_path is not a directory: {root}")
-    classes = sorted([p for p in root.iterdir() if p.is_dir()], key=lambda p: p.name)
-    if not classes:
-        raise ValueError(f"No class subfolders found in {root}. Expected <path>/<class>/*.png")
-    idx = {c.name: i for i, c in enumerate(classes)}
-    Xs, ys = [], []
-    for c in classes:
-        for f in sorted(c.iterdir()):
-            if f.suffix.lower() not in IMG_EXTS:
-                continue
-            img = Image.open(f)
-            img = img.convert("L" if grayscale else "RGB").resize((image_size, image_size))
+def _split_layout(root: Path) -> Optional[Tuple[Path, Optional[Path]]]:
+    """(train_dir, held-out dir or None) when the folder uses a train/<split> layout.
+
+    The held-out folder is any of VAL_DIR_NAMES: a train/ + test/ dataset used
+    to fall through to the flat branch, which then read the two split folders
+    themselves as the class list.
+    """
+    tr = root / "train"
+    if not _has_class_subfolders(tr):
+        return None
+    for name in VAL_DIR_NAMES:
+        va = root / name
+        if _has_class_subfolders(va):
+            return tr, va
+    return tr, None
+
+
+class ImageFolderDataset(Dataset):
+    """Lazy <root>/<class>/*.png reader.
+
+    Images are decoded in __getitem__ rather than stacked up front, so a folder
+    larger than RAM still trains. `classes` pins the label index: train and the
+    held-out split must share one mapping, or val labels point at the wrong
+    classes and the reported accuracy is meaningless.
+    """
+
+    def __init__(self, root: Path, image_size: int, grayscale: bool,
+                 classes: Optional[Sequence[str]] = None):
+        if not HAS_PIL:
+            raise RuntimeError("Pillow is required for imagefolder datasets (pip install pillow)")
+        root = Path(root).expanduser()
+        if not root.is_dir():
+            raise ValueError(f"dataset_path is not a directory: {root}")
+        dirs = _class_dirs(root)
+        if not dirs:
+            raise ValueError(f"No class subfolders found in {root}. Expected <path>/<class>/*.png")
+        self.classes: List[str] = list(classes) if classes is not None else [d.name for d in dirs]
+        idx = {name: i for i, name in enumerate(self.classes)}
+        self.image_size = image_size
+        self.grayscale = grayscale
+        self.samples: List[Tuple[Path, int]] = []
+        for d in dirs:
+            if d.name not in idx:
+                continue  # class not in the pinned mapping
+            for f in sorted(d.iterdir()):
+                if f.suffix.lower() in IMG_EXTS:
+                    self.samples.append((f, idx[d.name]))
+        if not self.samples:
+            raise ValueError(f"No images found under {root}")
+
+    def __len__(self) -> int:
+        return len(self.samples)
+
+    def __getitem__(self, i: int):
+        path, label = self.samples[i]
+        with Image.open(path) as img:
+            img = img.convert("L" if self.grayscale else "RGB").resize(
+                (self.image_size, self.image_size))
             arr = np.asarray(img, dtype=np.float32) / 255.0
-            if arr.ndim == 2:
-                arr = arr[None, ...]
-            else:
-                arr = arr.transpose(2, 0, 1)
-            Xs.append(arr)
-            ys.append(idx[c.name])
-    if not Xs:
-        raise ValueError(f"No images found under {root}")
-    X = torch.from_numpy(np.stack(Xs))
-    y = torch.tensor(ys, dtype=torch.long)
-    return TensorDataset(X, y)
+        arr = arr[None, ...] if arr.ndim == 2 else arr.transpose(2, 0, 1)
+        return torch.from_numpy(np.ascontiguousarray(arr)), label
+
+
+def _imagefolder(path, image_size: int, grayscale: bool,
+                 classes: Optional[Sequence[str]] = None) -> ImageFolderDataset:
+    return ImageFolderDataset(Path(path), image_size, grayscale, classes)
 
 
 def get_dataloaders(
@@ -141,16 +184,30 @@ def get_dataloaders(
             val_ds = _synthetic(500, 1, image_size, 10)
             info = {"source": f"synthetic-mnist-fallback ({e})", "train_n": len(train_ds), "val_n": len(val_ds)}
     elif dataset == "imagefolder":
+        gray = in_channels == 1
         root = Path(dataset_path).expanduser()
-        tr, va = root / "train", root / "val"
-        if _has_class_subfolders(tr) and _has_class_subfolders(va):
-            train_ds = _imagefolder(str(tr), image_size, grayscale=(in_channels == 1))
-            val_ds = _imagefolder(str(va), image_size, grayscale=(in_channels == 1))
+        layout = _split_layout(root)
+        if layout and layout[1] is not None:
+            tr, va = layout
+            train_classes = [p.name for p in _class_dirs(tr)]
+            extra = sorted({p.name for p in _class_dirs(va)} - set(train_classes))
+            if extra:
+                raise ValueError(
+                    f"{va.name}/ has class folder(s) missing from train/: "
+                    f"{', '.join(extra)} - both splits must use the same classes")
+            # one label index for both splits, taken from train/
+            train_ds = _imagefolder(tr, image_size, gray, classes=train_classes)
+            val_ds = _imagefolder(va, image_size, gray, classes=train_classes)
+            src = f"imagefolder:{dataset_path} (train/{va.name})"
         else:
-            full = _imagefolder(dataset_path, image_size, grayscale=(in_channels == 1))
+            base = layout[0] if layout else root
+            full = _imagefolder(base, image_size, gray)
+            if len(full) < 2:
+                raise ValueError(f"Need at least 2 images under {base} to make a split")
             n_val = max(1, int(0.2 * len(full)))
             train_ds, val_ds = random_split(full, [len(full) - n_val, n_val])
-        info = {"source": f"imagefolder:{dataset_path}", "train_n": len(train_ds), "val_n": len(val_ds)}
+            src = f"imagefolder:{dataset_path} (80/20 split)"
+        info = {"source": src, "train_n": len(train_ds), "val_n": len(val_ds)}
     else:  # synthetic demo
         train_ds = _synthetic(2000, in_channels, image_size, num_classes)
         val_ds = _synthetic(500, in_channels, image_size, num_classes)
@@ -209,13 +266,12 @@ def resolve_num_classes(dataset: str, dataset_path: str, ordered_nodes) -> int:
         sp = str(dataset_path or "").strip()
         if sp:
             root = Path(sp).expanduser()
-            tr, va = root / "train", root / "val"
-            if _has_class_subfolders(tr) and _has_class_subfolders(va):
-                root = tr  # ponytail: train/val layout, count classes from train
-            if root.is_dir():
-                classes = [p for p in root.iterdir() if p.is_dir()]
-                if classes:
-                    return len(classes)
+            layout = _split_layout(root)
+            if layout:
+                root = layout[0]  # ponytail: split layout, count classes from train
+            classes = _class_dirs(root)
+            if classes:
+                return len(classes)
         else:
             root = Path(sp)
         # ponytail: export leniency — folder wins when present, else explicit num_classes

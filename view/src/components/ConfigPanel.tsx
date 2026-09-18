@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Node } from "reactflow";
-import { API } from "../api";
+import { API, httpError } from "../api";
 import { FIELDS, KIND_META, canonKind, type WireInfo } from "../graph";
 
 interface Props {
@@ -14,6 +14,8 @@ interface Props {
   onUngroup: (id: string) => void;
   selectedCount?: number;
   onDeleteSelected?: () => void;
+  /** Same status banner the toolbar uses — the panel must not pop alert()s. */
+  onNotice?: (msg: string) => void;
 }
 
 function WiresSection({ wires, onDeleteWire }: { wires: WireInfo[]; onDeleteWire: (id: string) => void }) {
@@ -113,7 +115,7 @@ function DatasetPathField({ value, hint, onChange }: { value: string; hint?: str
   );
 }
 
-export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDelete, onRename, onOpen, onUngroup, selectedCount, onDeleteSelected }: Props) {
+export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDelete, onRename, onOpen, onUngroup, selectedCount, onDeleteSelected, onNotice }: Props) {
   if (!node) {
     return (
       <aside className="panel">
@@ -159,20 +161,27 @@ export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDel
 
   const set = (key: string, raw: string, fkind: string) => {
     let v: string | number = raw;
-    if (fkind === "number") v = raw === "" ? 0 : Number(raw);
+    if (fkind === "number") {
+      // keep "" and garbage as-is: the engine reports "must be an integer
+      // (got ...)" rather than silently substituting a default or NaN
+      const n = Number(raw);
+      v = raw.trim() === "" || !Number.isFinite(n) ? raw : n;
+    }
     onChange(node.id, { ...params, [key]: v });
   };
 
   const uploadZip = async (file: File) => {
     const fd = new FormData();
     fd.append("file", file);
-    const res = await fetch(`${API}/api/upload`, { method: "POST", body: fd });
-    if (!res.ok) {
-      alert("Upload failed: " + (await res.text()));
-      return;
+    try {
+      const res = await fetch(`${API}/api/upload`, { method: "POST", body: fd });
+      if (!res.ok) throw await httpError(res);
+      const j = await res.json();
+      onChange(node.id, { ...params, dataset: "imagefolder", dataset_path: j.path });
+      onNotice?.(`Uploaded ${file.name} → ${j.path}`);
+    } catch (e) {
+      onNotice?.(`Upload failed: ${(e as Error).message}`);
     }
-    const j = await res.json();
-    onChange(node.id, { ...params, dataset: "imagefolder", dataset_path: j.path });
   };
 
   const fields = FIELDS[kind] ?? [];

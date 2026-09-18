@@ -112,6 +112,9 @@ def generate_python(nodes: List[Node], edges: List[Edge], epochs: int = 5) -> st
         return v_{len(specs) - 1}'''
 
     if dataset == "imagefolder":
+        # repr(), not r"...": a Windows path ending in a backslash would escape
+        # the closing quote and the generated file would not even compile.
+        data_dir_literal = repr(dataset_path or "/test")
         return f'''"""Exported from VisualML -- architecture: {arch_comment}."""
 import os
 import torch
@@ -128,7 +131,7 @@ BATCH_SIZE = {cfg["batch_size"]}
 EPOCHS = {epochs}
 LR = {cfg["lr"]}
 # >>> CHANGE THIS: point DATA_DIR to your image folder <<<
-DATA_DIR = r"{dataset_path or '/test'}"  # <-- EDIT THIS PATH (ponytail: retarget to your folder)
+DATA_DIR = {data_dir_literal}  # <-- EDIT THIS PATH (ponytail: retarget to your folder)
 
 
 {model_code}

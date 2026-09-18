@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import pickle
+import shutil
 import time
 import traceback
 import uuid
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Tuple
 
 import torch
 
@@ -20,6 +21,38 @@ RUNS_DIR.mkdir(exist_ok=True)
 
 jobs: Dict[str, Dict] = {}
 subscribers: Dict[str, Set[asyncio.Queue]] = {}
+
+# Single-process, in-memory registries: bound them so a long-lived server does
+# not grow without limit, and so one client cannot queue unlimited trainings.
+MAX_ACTIVE_JOBS = 2        # queued + running at any moment
+MAX_RETAINED_JOBS = 50     # finished jobs kept for /api/jobs and download
+ACTIVE_STATUSES = ("queued", "running")
+
+_tasks: Set[asyncio.Task] = set()
+
+
+def active_job_count() -> int:
+    return sum(1 for j in jobs.values() if j["status"] in ACTIVE_STATUSES)
+
+
+def start_training(job_id: str) -> asyncio.Task:
+    """Schedule a job and hold a reference — a bare create_task() result can be
+    garbage-collected mid-run (documented CPython behaviour)."""
+    task = asyncio.create_task(run_training(job_id), name=f"train-{job_id}")
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return task
+
+
+def _evict_finished_jobs() -> None:
+    """Drop the oldest finished jobs (and their artefacts) beyond the cap."""
+    finished = [jid for jid, j in jobs.items() if j["status"] not in ACTIVE_STATUSES]
+    for jid in finished[: max(0, len(jobs) + 1 - MAX_RETAINED_JOBS)]:
+        path = jobs[jid].get("save_path")
+        if path:
+            shutil.rmtree(Path(path).parent, ignore_errors=True)
+        jobs.pop(jid, None)
+        subscribers.pop(jid, None)
 
 
 def _log(job_id: str, msg: str):
@@ -42,10 +75,12 @@ def _progress(job_id: str, payload: dict):
 
 
 def create_job(graph_dict: dict, epochs: int, save_format: str, save_mode: str) -> str:
+    _evict_finished_jobs()
     job_id = uuid.uuid4().hex[:8]
     jobs[job_id] = {
         "job_id": job_id,
         "status": "queued",
+        "created_at": time.time(),
         "epochs": epochs,
         "current_epoch": 0,
         "history": [],
@@ -74,9 +109,6 @@ def _evaluate(model, loader, loss_fn) -> Tuple[float, float]:
         correct += (out.argmax(1) == y).sum().item()
         n += len(X)
     return loss_sum / max(n, 1), correct / max(n, 1)
-
-
-from typing import Tuple  # noqa: E402  (kept at bottom to avoid clutter up top)
 
 
 async def run_training(job_id: str):

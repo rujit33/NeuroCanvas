@@ -7,7 +7,9 @@ a complete flat graph.
 """
 from __future__ import annotations
 
+from collections import deque
 from typing import Any, Dict, List
+
 from pydantic import BaseModel, Field
 
 
@@ -98,10 +100,10 @@ def order_graph(graph: Graph) -> List[Node]:
             raise ValueError(f"Node '{e.source}' is wired to itself")
         adj[e.source].append(e.target)
         indeg[e.target] += 1
-    queue = [nid for nid, d in indeg.items() if d == 0]
+    queue = deque(nid for nid, d in indeg.items() if d == 0)
     ordered_ids: List[str] = []
     while queue:
-        nid = queue.pop(0)
+        nid = queue.popleft()
         ordered_ids.append(nid)
         for m in adj[nid]:
             indeg[m] -= 1
@@ -232,7 +234,7 @@ def validate_dynamic(graph: Graph) -> List[Node]:
     for e in graph.edges:
         succ[e.source].append(e.target)
     entry = next(n.id for n in graph.nodes if canon(n.type) == "input")
-    exit = next(n.id for n in graph.nodes if canon(n.type) == "output")
+    exit_id = next(n.id for n in graph.nodes if canon(n.type) == "output")
 
     # forward reachability from input
     seen, stack = set(), [entry]
@@ -246,7 +248,7 @@ def validate_dynamic(graph: Graph) -> List[Node]:
     pred: Dict[str, List[str]] = {n.id: [] for n in graph.nodes}
     for e in graph.edges:
         pred[e.target].append(e.source)
-    back, stack = set(), [exit]
+    back, stack = set(), [exit_id]
     while stack:
         cur = stack.pop()
         if cur in back:
@@ -262,9 +264,9 @@ def validate_dynamic(graph: Graph) -> List[Node]:
             stage="structural", reason="block not on input -> output path",
             hint="Wire every block between input and output",
         )
-    if not pred[exit]:
+    if not pred[exit_id]:
         raise ValidationError("Output block has no incoming wire",
-                              stage="structural", node_id=exit, op="output",
+                              stage="structural", node_id=exit_id, op="output",
                               hint="Wire a block into output")
     if not succ[entry]:
         raise ValidationError("Input block has no outgoing wire",

@@ -156,7 +156,7 @@ export default function LogsPanel({
                         {fmtDims(s.in) ?? "?"} → {fmtDims(s.out) ?? "?"}
                       </td>
                       <td>
-                        {typeof s.nodeParams === "number" ? s.nodeParams : "—"}
+                        {typeof s.num_params === "number" ? s.num_params : "—"}
                       </td>
                     </tr>
                   ))}

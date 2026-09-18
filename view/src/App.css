@@ -436,11 +436,16 @@ code { font-family: ui-monospace, Consolas, monospace; color: #bae6fd; font-size
   .main { grid-template-columns: 200px minmax(0, 1fr) 260px; }
 }
 @media (max-width: 880px) {
+  /* .main becomes the scroller: stack the three panes at their natural heights.
+     As a grid it squeezed them into one viewport height — the 1fr middle row
+     collapsed while .canvas kept its 52dvh min-height, so the canvas overflowed
+     its track and painted over the inspector, swallowing its pointer events. */
   .main {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
   }
+  .main > * { flex: 0 0 auto; }
   .palette { border-right: none; border-bottom: 1px solid var(--border); }
   .palette-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
   .palette-item { min-width: 150px; }
