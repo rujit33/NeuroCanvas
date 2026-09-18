@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { Node } from "reactflow";
 import { API } from "../api";
 import { FIELDS, KIND_META, canonKind, type WireInfo } from "../graph";
@@ -29,6 +30,85 @@ function WiresSection({ wires, onDeleteWire }: { wires: WireInfo[]; onDeleteWire
         </div>
       ))}
       <p className="muted">Tip: the Delete key removes selected wires too.</p>
+    </div>
+  );
+}
+
+function DatasetPathField({ value, hint, onChange }: { value: string; hint?: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open ]);
+  return (
+    <div className="field">
+      <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        File path
+        <button
+          type="button"
+          aria-label="File path help"
+          title="About the image folder path"
+          onClick={() => setOpen(true)}
+          style={{ width: 18, height: 18, minWidth: 18, marginBottom: 0, padding: 0, fontSize: 12, lineHeight: 1, borderRadius: "50%" }}
+        >
+          ?
+        </button>
+      </span>
+      <input
+        type="text"
+        value={value}
+        placeholder="e.g. /test"
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {hint && <small>{hint}</small>}
+      {open && (
+        <div
+          onClick={() => setOpen(false)}
+          style={{ position: "fixed", inset: 0, zIndex: 50, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+        >
+          <div
+            className="hint"
+            role="dialog"
+            aria-label="Image folder path"
+            onClick={(e) => e.stopPropagation()}
+            style={{ position: "relative", maxWidth: 400, width: "100%", marginTop: 0, padding: 16 }}
+          >
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close"
+              style={{ position: "absolute", top: 8, right: 8, width: "auto", marginBottom: 0, padding: "0 8px" }}
+            >
+              ×
+            </button>
+            <b>Image folder path</b>
+            <p style={{ margin: "8px 0" }}>
+              Enter your local or server folder path here. A placeholder like <code>/test</code> is
+              fine — it gets embedded as DATA_DIR in the exported code, so change it to point at
+              your real folder.
+            </p>
+            <p style={{ margin: "8px 0" }}>
+              Accepted image files: .png, .jpg, .jpeg, .bmp, .webp (loaded with PIL / ImageFolder).
+            </p>
+            <p style={{ margin: "8px 0 4px" }}>Expected folder structure:</p>
+            <pre style={{ margin: "4px 0", fontSize: 11.5, whiteSpace: "pre-wrap" }}>
+{`main-folder/
+  train/ classA/ classB/ ... classN/
+  val/ classA/ classB/ ... classN/`}
+            </pre>
+            <p style={{ margin: "8px 0" }}>
+              OR flat fallback: <code>main-folder/classA/classB</code> (auto 80/20 split).
+            </p>
+            <p style={{ margin: "8px 0 0" }}>
+              How it works: ImageFolder auto-labels images from subfolder names. If train/ and
+              val/ folders exist they are used directly. A zip upload must have the same layout
+              and fills this path automatically.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -105,7 +185,14 @@ export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDel
       <WiresSection wires={wires} onDeleteWire={onDeleteWire} />
       <h3 style={{ color: meta.color }}>{meta.label} block</h3>
       {fields.length === 0 && <p className="muted">No parameters — just wire it in.</p>}
-      {fields.map((f) => (
+      {fields
+        .filter((f) => {
+          if (kind !== "input") return true;
+          if (f.key === "dataset_path") return false;
+          if (f.key === "num_classes" && String(params.dataset ?? "") !== "imagefolder") return false;
+          return true;
+        })
+        .map((f) => (
         <label key={f.key} className="field">
           <span>{f.label}</span>
           {f.kind === "select" ? (
@@ -126,19 +213,26 @@ export default function ConfigPanel({ node, wires, onDeleteWire, onChange, onDel
           {f.hint && <small>{f.hint}</small>}
         </label>
       ))}
-      {kind === "input" && (
-        <label className="field">
-          <span>Upload dataset zip</span>
-          <input
-            type="file"
-            accept=".zip"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) uploadZip(f);
-            }}
+      {kind === "input" && String(params.dataset ?? "") === "imagefolder" && (
+        <>
+          <DatasetPathField
+            value={String(params.dataset_path ?? "")}
+            hint={fields.find((f) => f.key === "dataset_path")?.hint}
+            onChange={(v) => set("dataset_path", v, "text")}
           />
-          <small>zip of class folders → fills file path automatically</small>
-        </label>
+          <label className="field">
+            <span>Upload dataset zip</span>
+            <input
+              type="file"
+              accept=".zip"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) uploadZip(f);
+              }}
+            />
+            <small>zip with train/val/class folders (same layout as above) → fills path</small>
+          </label>
+        </>
       )}
       <button className="danger" onClick={() => onDelete(node.id)}>Delete block</button>
     </aside>

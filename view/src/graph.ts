@@ -34,7 +34,7 @@ export const PALETTE: NodeKind[] = [
 export function defaultParams(kind: string): NodeParams {
   switch (canonKind(kind)) {
     case "input":
-      return { dataset: "synthetic", dataset_path: "", image_size: 28, batch_size: 64, in_channels: 1 };
+      return { dataset: "synthetic", dataset_path: "", num_classes: 10, image_size: 28, batch_size: 64, in_channels: 1 };
     case "conv":
       return { out_channels: 16, kernel_size: 3, stride: 1, padding: 1 };
     case "activation":
@@ -67,7 +67,8 @@ export interface FieldSpec {
 export const FIELDS: Record<string, FieldSpec[]> = {
   input: [
     { key: "dataset", label: "Dataset", kind: "select", options: ["synthetic", "mnist", "imagefolder"], hint: "synthetic = zero-setup demo" },
-    { key: "dataset_path", label: "File path", kind: "text", hint: "Server folder for imagefolder, or upload a zip" },
+    { key: "dataset_path", label: "File path", kind: "text", hint: "ImageFolder root, e.g. /test — embedded as DATA_DIR in export" },
+    { key: "num_classes", label: "Number of classes", kind: "number", hint: "Must match class folders + last Linear out_features" },
     { key: "image_size", label: "Image size", kind: "number" },
     { key: "batch_size", label: "Batch size", kind: "number" },
     { key: "in_channels", label: "Channels", kind: "select", options: ["1", "3"] },

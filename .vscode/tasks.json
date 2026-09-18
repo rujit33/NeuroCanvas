@@ -18,7 +18,7 @@
     {
       "label": "Start Backend",
       "type": "shell",
-      "command": "python -m uvicorn main:app --reload --port 8000",
+      "command": "python -m uvicorn main:app --reload --port 8001",
       "options": {
         "cwd": "./engine"
       },

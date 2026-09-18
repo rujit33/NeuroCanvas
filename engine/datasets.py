@@ -88,6 +88,10 @@ def _synthetic(n: int, channels: int, image_size: int, num_classes: int) -> Tens
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
+def _has_class_subfolders(d: Path) -> bool:
+    return d.is_dir() and any(p.is_dir() for p in d.iterdir())
+
+
 def _imagefolder(path: str, image_size: int, grayscale: bool) -> TensorDataset:
     if not HAS_PIL:
         raise RuntimeError("Pillow is required for imagefolder datasets (pip install pillow)")
@@ -137,9 +141,15 @@ def get_dataloaders(
             val_ds = _synthetic(500, 1, image_size, 10)
             info = {"source": f"synthetic-mnist-fallback ({e})", "train_n": len(train_ds), "val_n": len(val_ds)}
     elif dataset == "imagefolder":
-        full = _imagefolder(dataset_path, image_size, grayscale=(in_channels == 1))
-        n_val = max(1, int(0.2 * len(full)))
-        train_ds, val_ds = random_split(full, [len(full) - n_val, n_val])
+        root = Path(dataset_path).expanduser()
+        tr, va = root / "train", root / "val"
+        if _has_class_subfolders(tr) and _has_class_subfolders(va):
+            train_ds = _imagefolder(str(tr), image_size, grayscale=(in_channels == 1))
+            val_ds = _imagefolder(str(va), image_size, grayscale=(in_channels == 1))
+        else:
+            full = _imagefolder(dataset_path, image_size, grayscale=(in_channels == 1))
+            n_val = max(1, int(0.2 * len(full)))
+            train_ds, val_ds = random_split(full, [len(full) - n_val, n_val])
         info = {"source": f"imagefolder:{dataset_path}", "train_n": len(train_ds), "val_n": len(val_ds)}
     else:  # synthetic demo
         train_ds = _synthetic(2000, in_channels, image_size, num_classes)
@@ -163,20 +173,56 @@ def _canon_kind(t: str) -> str:
     return {"cnn": "conv", "classifier": "linear"}.get(t, t)
 
 
+def _explicit_num_classes(ordered_nodes) -> int:
+    """Frontend contract: input params num_classes, else last Linear out_features."""
+    try:
+        for n in ordered_nodes or []:
+            if (getattr(n, "type", "") or "").lower() == "input":
+                v = int((getattr(n, "params", {}) or {}).get("num_classes", 0))
+                if v > 0:
+                    return v
+    except (TypeError, ValueError):
+        pass
+    try:
+        legacy = [n for n in ordered_nodes if (getattr(n, "type", "") or "").lower() == "classifier"]
+        if legacy:
+            v = int((getattr(legacy[-1], "params", {}) or {}).get("num_classes", 0))
+            if v > 0:
+                return v
+        linears = [n for n in ordered_nodes if _canon_kind(getattr(n, "type", "")) == "linear"]
+        if linears:
+            return int((getattr(linears[-1], "params", {}) or {}).get("out_features", 0))
+    except (TypeError, ValueError):
+        pass
+    return 0
+
+
 def resolve_num_classes(dataset: str, dataset_path: str, ordered_nodes) -> int:
     """Figure out class count before building: mnist=10, imagefolder=folder
-    count, synthetic=out_features of the last linear block."""
+    count (truth when the folder exists), else explicit input num_classes,
+    else out_features of the last linear block. Never raises for a missing
+    imagefolder dir when a fallback number exists (export leniency)."""
     dataset = (dataset or "synthetic").lower()
     if dataset == "mnist":
         return 10
     if dataset == "imagefolder":
-        root = Path(str(dataset_path or "")).expanduser()
-        if not root.is_dir():
-            raise ValueError(f"dataset_path is not a directory: {root}")
-        classes = [p for p in root.iterdir() if p.is_dir()]
-        if not classes:
-            raise ValueError(f"No class subfolders in {root}. Expected <path>/<class>/*.png")
-        return len(classes)
+        sp = str(dataset_path or "").strip()
+        if sp:
+            root = Path(sp).expanduser()
+            tr, va = root / "train", root / "val"
+            if _has_class_subfolders(tr) and _has_class_subfolders(va):
+                root = tr  # ponytail: train/val layout, count classes from train
+            if root.is_dir():
+                classes = [p for p in root.iterdir() if p.is_dir()]
+                if classes:
+                    return len(classes)
+        else:
+            root = Path(sp)
+        # ponytail: export leniency — folder wins when present, else explicit num_classes
+        nc = _explicit_num_classes(ordered_nodes)
+        if nc > 0:
+            return nc
+        raise ValueError(f"dataset_path is not a directory: {root}")
     # synthetic demo: classes defined by the architecture itself
     legacy = [n for n in ordered_nodes if (n.type or "").lower() == "classifier"]
     linears = [n for n in ordered_nodes if _canon_kind(n.type) == "linear"]

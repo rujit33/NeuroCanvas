@@ -52,11 +52,9 @@ def _is_chain(order_ids: List[str], preds: Dict[str, List[str]]) -> bool:
 
 def generate_python(nodes: List[Node], edges: List[Edge], epochs: int = 5) -> str:
     inp = next((n for n in nodes if canon(n.type) == "input"), None)
-    num_classes = resolve_num_classes(
-        str((inp.params.get("dataset", "synthetic")) if inp else "synthetic"),
-        str(inp.params.get("dataset_path", "") if inp else ""),
-        nodes,
-    )
+    dataset = str(inp.params.get("dataset", "synthetic") if inp else "synthetic").lower()
+    dataset_path = str(inp.params.get("dataset_path", "") if inp else "")
+    num_classes = resolve_num_classes(dataset, dataset_path, nodes,)
     model, cfg, specs = build_model(nodes, edges, num_classes)
     nodes_n = normalize_nodes(nodes, num_classes)
     edges_n = (expand_classifier_edges(nodes_n, edges)
@@ -112,6 +110,79 @@ def generate_python(nodes: List[Node], edges: List[Edge], epochs: int = 5) -> st
         vals = {{'{model.entry}': x}}
 {fwd}
         return v_{len(specs) - 1}'''
+
+    if dataset == "imagefolder":
+        return f'''"""Exported from VisualML -- architecture: {arch_comment}."""
+import os
+import torch
+import torch.nn as nn
+from torchvision.datasets import ImageFolder
+from torchvision import transforms
+from torch.utils.data import DataLoader, random_split
+
+# ---- config (mirrors your visual graph) ----
+IMAGE_SIZE = {cfg["image_size"]}
+IN_CHANNELS = {cfg["in_channels"]}
+NUM_CLASSES = {num_classes}
+BATCH_SIZE = {cfg["batch_size"]}
+EPOCHS = {epochs}
+LR = {cfg["lr"]}
+# >>> CHANGE THIS: point DATA_DIR to your image folder <<<
+DATA_DIR = r"{dataset_path or '/test'}"  # <-- EDIT THIS PATH (ponytail: retarget to your folder)
+
+
+{model_code}
+
+
+def _tfm():
+    t = [transforms.Resize((IMAGE_SIZE, IMAGE_SIZE))]
+    if IN_CHANNELS == 1:
+        t.append(transforms.Grayscale(num_output_channels=1))
+    else:
+        t.append(transforms.Lambda(lambda im: im.convert("RGB")))
+    t.append(transforms.ToTensor())
+    return transforms.Compose(t)
+
+
+def make_loaders():
+    tfm = _tfm()
+    train_dir = os.path.join(DATA_DIR, "train")
+    val_dir = os.path.join(DATA_DIR, "val")
+    if os.path.isdir(train_dir) and os.path.isdir(val_dir):
+        train_ds = ImageFolder(train_dir, transform=tfm)
+        val_ds = ImageFolder(val_dir, transform=tfm)
+    else:
+        full = ImageFolder(DATA_DIR, transform=tfm)
+        n_val = max(1, int(0.2 * len(full)))
+        train_ds, val_ds = random_split(full, [len(full) - n_val, n_val])
+    train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True)
+    val_loader = DataLoader(val_ds, batch_size=BATCH_SIZE, shuffle=False)
+    return train_loader, val_loader
+
+
+def main():
+    torch.manual_seed(0)
+    model = VisualNet()
+    train_loader, val_loader = make_loaders()
+    loss_fn = nn.CrossEntropyLoss()  # loss: {cfg["loss"]}
+{optim_line}
+    for epoch in range(1, EPOCHS + 1):
+        model.train()
+        total = 0.0
+        for X, y in train_loader:
+            opt.zero_grad()
+            loss = loss_fn(model(X), y)
+            loss.backward()
+            opt.step()
+            total += loss.item() * len(X)
+        print(f"epoch {{epoch}}/{{EPOCHS}} loss={{total / len(train_loader.dataset):.4f}}")
+    torch.save(model.state_dict(), "model.pt")
+    print("Saved model.pt")
+
+
+if __name__ == "__main__":
+    main()
+'''
 
     return f'''"""Exported from VisualML -- architecture: {arch_comment}."""
 import torch

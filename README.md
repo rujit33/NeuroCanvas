@@ -47,7 +47,7 @@ writing PyTorch boilerplate, the user:
 2. **Wires them** with edges that represent tensor flow, in any DAG shape — chains, branches,
    skip connections.
 3. **Configures** each block in an inspector (channels, kernels, activations, batch size,
-   dataset path, learning rate, …).
+   dataset path + number of classes for `imagefolder`, learning rate, …).
 4. **Groups** blocks into named, collapsible sub-assemblies (e.g. “Encoder”, “Classifier head”)
    that appear as one tidy card at the root but can be double-clicked open — including nested
    groups — so large architectures stay readable.
@@ -105,8 +105,8 @@ loss, `adam`/`sgd`.
 | Storage  | Filesystem (`engine/runs/`, `engine/data/`)      | Job checkpoints, cached MNIST, uploaded datasets        |
 | Tests    | **pytest + torch** (`tests/`, 30 tests)          | Pipeline stages, JSON round-trip, export regression     |
 
-No database, no auth, no GPU requirement, no `torchvision` dependency (image decoding is
-done with Pillow + NumPy so the install stays lean).
+No database, no auth, no GPU requirement, no `torchvision` dependency on the engine (image decoding is
+done with Pillow + NumPy so the install stays lean; only the exported `imagefolder` code imports `torchvision`).
 
 ### 2.2 Methodology — how a graph becomes a trained model
 
@@ -146,8 +146,12 @@ to fix it. The trace also records per-block `in → out` shapes plus per-block `
 which power the Validate response and the code exporter.
 
 **d) Class count is resolved before building** (`engine/datasets.py::resolve_num_classes`):
-`mnist` → 10; `imagefolder` → number of class subfolders; `synthetic` → `out_features` of
-the last Linear block (the architecture defines its own demo problem). See §2.5.
+`mnist` → 10; `imagefolder` → number of class subfolders when the folder exists
+(`train/` is counted when `train/`+`val/` layouts are present), otherwise the explicit
+input-block `num_classes` (default 10), otherwise `out_features` of the last Linear
+block; `synthetic` → `out_features` of the last Linear block (the architecture defines
+its own demo problem). Export/validate are lenient: a placeholder path like `/test`
+resolves via `num_classes` instead of failing. See §2.5.
 
 **e) Data loading** (`engine/datasets.py`). `synthetic` (zero setup), `mnist` (cached IDX),
 `imagefolder` (zip-uploadable class folders). See §2.5.
@@ -270,8 +274,10 @@ Only reached with a rank- and param-clean graph, so it reports genuinely dynamic
 
 #### Stage 6 — dataset (`resolve_num_classes` failures surface here)
 
-Bad dataset configuration (e.g. `imagefolder` with a missing path or no class subfolders)
-fails as `stage: "dataset"` pointing at the input block.
+`imagefolder` with a missing path and no `num_classes` fallback (or a real folder with
+no class subfolders / no images) fails as `stage: "dataset"` pointing at the input
+block. With a placeholder path like `/test`, validation/export stay lenient and resolve
+via the input-block `num_classes`; in-app training still requires a real directory.
 
 #### Warnings (never block; returned on `ok: true`)
 
@@ -291,7 +297,7 @@ inferred by the trace.
 
 | Block | Params (default) |  Inspector widget | Inferred dims |
 | ----- | ---------------- | ----------------- | ------------- |
-| `input` | `dataset: synthetic \| mnist \| imagefolder` (`synthetic`), `dataset_path` (text, `""`), `image_size` (`28`), `batch_size` (`64`), `in_channels` (`1`, dropdown `1/3`) | select/text/number | emits `[B, C, H, W]` from `in_channels × image_size²` |
+| `input` | `dataset: synthetic \| mnist \| imagefolder` (`synthetic`), `dataset_path` (text, `""`, imagefolder-only), `num_classes` (`10`, imagefolder-only), `image_size` (`28`), `batch_size` (`64`), `in_channels` (`1`, dropdown `1/3`) | select/text/number | emits `[B, C, H, W]` from `in_channels × image_size²` |
 | `conv` | `out_channels` (`16`), `kernel_size` (`3`, also accepts legacy `kernel`), `stride` (`1`), `padding` (`1`) | numbers | in-channels inferred; emits `[B, out_channels, H', W']` |
 | `activation` | `type` (`relu`; select `relu/sigmoid/tanh/leaky_relu/gelu`) | select | passthrough shape |
 | `pool` | `pool` (`max`; select `max/avg/adaptive`), `kernel_size` (`2`, accepts `kernel`), `stride` (`2`, defaults to kernel), `adaptive_size` (`4`, adaptive only) | select + numbers | 4D → downsampled 4D |
@@ -300,9 +306,15 @@ inferred by the trace.
 | `dropout` | `p` (`0.5`, step `0.05`) | number | passthrough; active only in training mode |
 | `output` | `loss` (`cross_entropy`, select-only), `optimizer` (`adam`; select `adam/sgd`), `lr` (`0.001`, step `0.0001`) | select/select/number | merges incoming branches; exactly one per graph |
 
-`input` accepts an extra `dataset_path` via the inspector's zip-upload row (input blocks
-only): uploading a `.zip` of class folders `POST`s to `/api/upload` and auto-fills
-`dataset = imagefolder` + the returned server path.
+`input` shows `File path`, `Number of classes`, and the zip-upload row only when
+`dataset = imagefolder` (hidden for `synthetic`/`mnist` to keep the inspector clean).
+The path input uses a short `e.g. /test` placeholder with the full explanation in the
+help text below it, plus a `?` button that opens a centered modal (backdrop-click /
+Escape / × to close) showing accepted file types, the required `train/`+`val/` vs flat
+folder layout, and how `ImageFolder` auto-labels. Uploading a `.zip` of class folders
+`POST`s to `/api/upload` and auto-fills `dataset = imagefolder` + the returned server
+path. A placeholder like `/test` is valid for export (embedded verbatim as `DATA_DIR`,
+resolved via `num_classes`); in-app training needs a real folder or upload.
 
 ### 2.5 Dataset compatibility
 
@@ -310,9 +322,9 @@ only): uploading a `.zip` of class folders `POST`s to `/api/upload` and auto-fil
 | ------- | ----------- | ------- | ----- |
 | `synthetic` | `out_features` of the last Linear (legacy `classifier`: its `num_classes`, default 10; errors if the graph has no Linear at all) | 2000 train / 500 val random images; labels from mean-pixel bins so loss visibly drops | Zero setup — the intended first-Train-click path |
 | `mnist` | 10 | Raw IDX gz files downloaded once to `engine/data/mnist`, resized to `image_size` if ≠ 28 | Offline/download failure falls back to synthetic 2000/500 with the cause recorded in `dataset_info.source` |
-| `imagefolder` | number of class subfolders under `dataset_path` | `<path>/<class>/*.png\|jpg\|jpeg\|bmp\|webp`, PIL-resized, grayscale iff `in_channels == 1`, 80/20 train/val split (≥ 1 val sample) | Missing path / no subfolders / no images are hard `dataset`-stage errors; `POST /api/upload` (multipart `.zip`, optional `target`) extracts to `engine/data/uploads/<name>` and returns `{path, uploads}`; `GET /api/uploads` lists them |
+| `imagefolder` | class subfolder count when the folder exists (`train/` classes counted for `train/`+`val/` layouts), else explicit input `num_classes` | `train/classA…classN/` + `val/classA…classN/` used directly when both exist, else flat `<path>/classA…classN/` with 80/20 train/val split (≥ 1 val sample); `<class>/*.png\|jpg\|jpeg\|bmp\|webp`, PIL-resized, grayscale iff `in_channels == 1`, labels auto-assigned from subfolder names | Real folder wins when present; placeholder (e.g. `/test`) exports via `num_classes` but training needs a real path; `POST /api/upload` (multipart `.zip`, optional `target`) extracts to `engine/data/uploads/<name>` and returns `{path, uploads}`; `GET /api/uploads` lists them |
 
-Loaders: train `batch_size` shuffled; validation `max(256, batch_size)` unshuffled.
+Loaders: train `batch_size` shuffled; validation `max(256, batch_size)` unshuffled (exported code uses `BATCH_SIZE` for both).
 `in_channels` defaults to 1 for `mnist`/`synthetic`, 3 otherwise.
 
 ### 2.6 Training
@@ -361,10 +373,17 @@ training), **⇩ JSON**, **⇧ Import**, **i**.
   `vals[…]` dict, element-add merges) wired from the normalized edge list, so legacy
   `classifier` chains export correctly.
 - The emitted file embeds config (`IMAGE_SIZE/IN_CHANNELS/NUM_CLASSES/BATCH_SIZE/EPOCHS/LR`),
-  the model, `demo_data()`, a full training loop with the graph's optimizer, and
+  the model, a full training loop with the graph's optimizer, and
   `torch.save("model.pt")` — verified by tests to `compile`, import without running
-  `main()`, and forward a `(2, C, H, W)` batch to `[2, classes]`. The notebook wraps the
-  same code in `{nbformat: 4, nbformat_minor: 5}` with a markdown header cell + one code
+  `main()`, and forward a `(2, C, H, W)` batch to `[2, classes]`.
+  `synthetic`/`mnist` exports use `demo_data()` + a single shuffled `DataLoader`.
+  `imagefolder` exports (triggered by `dataset` alone, even with a `/test` placeholder)
+  instead emit `DATA_DIR` with a `# >>> CHANGE THIS: point DATA_DIR to your image folder <<<`
+  banner plus `# <-- EDIT THIS PATH` marker, a `torchvision.datasets.ImageFolder`
+  pipeline (`Resize` → `Grayscale(1)` iff `IN_CHANNELS == 1` else RGB → `ToTensor`),
+  and `make_loaders()` that uses `DATA_DIR/train` + `DATA_DIR/val` directly when both
+  exist and otherwise falls back to one `ImageFolder(DATA_DIR)` with an 80/20
+  `random_split`. The notebook wraps the same code in `{nbformat: 4, nbformat_minor: 5}` with a markdown header cell + one code
   cell. Server writes each export to an OS temp file (`tempfile.NamedTemporaryFile`) and
   deletes it via `BackgroundTasks` after the response streams — nothing stays in
   `engine/runs/` (ephemeral create → download → delete, safe for shared Render).
@@ -460,9 +479,13 @@ training), **⇩ JSON**, **⇧ Import**, **i**.
   hint); group cards (free-text rename, member count, Open/Ungroup/Delete-group+contents);
   block cards (color-coded title, `FIELDS`-driven controls, per-field hints, Delete block);
   number inputs coerce empty strings to 0; unknown kinds render with no fields rather than
-  crashing. `input` blocks additionally get a zip-upload row (`POST /api/upload` via
-  `FormData`; success auto-sets `dataset=imagefolder` + `dataset_path`). Selected wires
-  always render on top with per-wire delete buttons (plus a Delete-key tip).
+  crashing. `input` blocks render `File path` through a custom `DatasetPathField`
+  (short `e.g. /test` placeholder, full sentence only in `<small>`) with a `?` button
+  opening a centered modal (overlay + 400px card, × / backdrop-click / Escape to close)
+  covering file types, folder layout, and `DATA_DIR` behavior — visible only when
+  `dataset = imagefolder`, as are `Number of classes` and the zip-upload row
+  (`POST /api/upload` via `FormData`; success auto-sets `dataset=imagefolder` +
+  `dataset_path`). Selected wires always render on top with per-wire delete buttons (plus a Delete-key tip).
 - `components/LogsPanel.tsx` — collapsible training dock: header (status badge
   `status current/epochs`, param count, dataset source), SVG loss curve (train solid,
   val dashed, per-epoch dots), last-8 epoch table, Model Summary (order chain, total
@@ -649,9 +672,9 @@ concrete-dim `model.py` / `model.ipynb`; the canvas itself round-trips losslessl
 - Nested collapsible groups with breadcrumb scope, portal-stub wires, boundary auto-resolve, cascade delete / dissolve-keeps-blocks (view-only; engine never sees groups).
 - 6-stage Validate with topological order, per-block `in → out` shapes, param counts, warnings, and error → node highlight even inside collapsed groups.
 - Train (currently hidden in prod): epochs 1–100, `save_format .pt/.pth/.pkl`, `save_mode weights_only/full`, live loss curve + epoch table + logs over WebSocket, one-shot model download link.
-- Export `.py` (Sequential for chains, explicit executor for branches) and `.ipynb` (nbformat 4), verified by tests to compile + forward `(2, C, H, W) → [2, classes]`.
+- Export `.py` (Sequential for chains, explicit executor for branches) and `.ipynb` (nbformat 4), verified by tests to compile + forward `(2, C, H, W) → [2, classes]`; `synthetic`/`mnist` exports train on `demo_data()`, `imagefolder` exports train on `ImageFolder(DATA_DIR)` with a `CHANGE THIS / EDIT THIS PATH` marker and `train/`+`val/` vs flat-flat fallback.
 - JSON `⇩ / ⇧ Import` with strict `parseGraphFile` validation + immediate revalidate; `i` guide modal (Format + Available Nodes tabs) for LLM-assisted graph authoring.
-- Dataset upload (`.zip` of class folders → `POST /api/upload` → `engine/data/uploads/`), `GET /api/uploads` listing, `synthetic/mnist/imagefolder` loaders.
+- Dataset upload (`.zip` of class folders, `train/`+`val/` or flat layout → `POST /api/upload` → `engine/data/uploads/`), `GET /api/uploads` listing, `synthetic/mnist/imagefolder` loaders with `imagefolder` placeholder (`/test`) + `num_classes` fallback for export.
 
 ### 4.3 Functional requirements fulfilled
 
@@ -666,7 +689,7 @@ concrete-dim `model.py` / `model.ipynb`; the canvas itself round-trips losslessl
 
 - NFR1 Usability: LEGO-like canvas, searchable palette, inspector hints, empty states, dark-forced RF chrome, keyboard delete, guide modal.
 - NFR2 Reliability: single `validate_pipeline` shared by validate/train/worker/export-trace; 30 pytest regression tests; fail-fast train; bounded WS queue (200) + 20 s keepalive + late-joiner `init` replay.
-- NFR3 Portability: no `torchvision`/GPU/DB/auth; Pillow + NumPy decoding; exports run anywhere PyTorch runs.
+- NFR3 Portability: no `torchvision`/GPU/DB/auth on the engine; Pillow + NumPy decoding keeps the install lean; `synthetic` exports run anywhere PyTorch runs, `imagefolder` exports additionally need `torchvision` (for `ImageFolder`).
 - NFR4 Maintainability: modular `engine/*.py` + `view/src/*` boundaries, `graph.ts` as palette/field source of truth, stable REST/WS envelopes, typed errors.
 - NFR5 Security (basic): explicit CORS origins (no `*` + credentials), validation clamps (epochs, formats, params), no silent value coercion, gitignored env/artifacts/uploads.
 - NFR6 Scalability (prototype-level): stateless exports (tempfiles, no collisions between concurrent users); training remains single-process (see limits).
