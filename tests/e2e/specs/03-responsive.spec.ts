@@ -4,6 +4,7 @@
  */
 import {
   btn,
+  canvasViewport,
   clickNode,
   expect,
   openStudio,
@@ -94,9 +95,18 @@ test.describe("iPhone 13 (390x664 CSS viewport, DPR 3, touch)", () => {
     // MB-02 no horizontal page scroll
     await noHorizontalOverflow(page);
 
-    // MB-07 canvas keeps a workable height (>= 52dvh)
+    // MB-07 the canvas is the dominant pane AND it actually fits inside the
+    // scroller's clip — a canvas taller than `.main` hides part of itself
+    // behind the dock, and ReactFlow's initial fitView then centres the graph
+    // into the hidden strip.
     const canvas = (await page.locator(sel.canvas).boundingBox())!;
-    expect(canvas.height).toBeGreaterThanOrEqual(vh * 0.5);
+    expect(canvas.height).toBeGreaterThan(p.palette.h);
+    expect(canvas.height).toBeGreaterThan(p.panel.h);
+    expect(canvas.height).toBeGreaterThanOrEqual(vh * 0.4);
+    const clip = await canvasViewport(page);
+    expect(clip.height / canvas.height, "canvas must be visible, not clipped away").toBeGreaterThan(
+      0.9,
+    );
     await expect(page.locator(sel.node("input"))).toBeVisible();
 
     // DEFECT-002 regression lock: the inspector must own its own pointer events.

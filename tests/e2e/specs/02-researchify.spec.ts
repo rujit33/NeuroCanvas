@@ -101,7 +101,7 @@ test("RS-04 request payload keeps hierarchy and inlines palette colours", async 
   const conv = body.graph.nodes.find((n) => n.id === "conv1")!;
   expect(conv.type).toBe("ml");
   expect(conv.data.kind).toBe("conv");
-  expect(conv.data.color).toBe("#a78bfa"); // KIND_META.conv
+  expect(conv.data.color).toBe("#9b92d1"); // KIND_META.conv (archival-ink palette)
   expect(conv.data.label).toBe("Conv (conv1)");
   expect(conv.data.params).toMatchObject({ out_channels: 16, kernel_size: 3 });
 });

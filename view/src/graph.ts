@@ -15,16 +15,21 @@ export function canonKind(k: string): string {
   return t;
 }
 
+/**
+ * Archival-ink swatches: evenly spaced hues held at a low saturation so the
+ * canvas reads as one system instead of a rainbow. These travel to the engine
+ * in the Researchify payload, so they must stay literal #rrggbb.
+ */
 export const KIND_META: Record<string, { label: string; color: string; desc: string }> = {
-  input: { label: "Input", color: "#38bdf8", desc: "Dataset source" },
-  conv: { label: "Conv", color: "#a78bfa", desc: "Conv2d (in-ch auto)" },
-  activation: { label: "Activation", color: "#fbbf24", desc: "Non-linearity" },
-  pool: { label: "Pool", color: "#22d3ee", desc: "Downsample" },
-  flatten: { label: "Flatten", color: "#a3e635", desc: "-> vector" },
-  linear: { label: "Linear", color: "#34d399", desc: "FC (in-dim auto)" },
-  dropout: { label: "Dropout", color: "#fb923c", desc: "Regularize" },
-  output: { label: "Output", color: "#f472b6", desc: "Loss + optim" },
-  group: { label: "Group", color: "#e879f9", desc: "Named sub-assembly" },
+  input: { label: "Input", color: "#6fa8c9", desc: "Dataset source" },
+  conv: { label: "Conv", color: "#9b92d1", desc: "Conv2d (in-ch auto)" },
+  activation: { label: "Activation", color: "#d4a659", desc: "Non-linearity" },
+  pool: { label: "Pool", color: "#5fb3b3", desc: "Downsample" },
+  flatten: { label: "Flatten", color: "#a3bc6b", desc: "-> vector" },
+  linear: { label: "Linear", color: "#5fbc8f", desc: "FC (in-dim auto)" },
+  dropout: { label: "Dropout", color: "#d18b63", desc: "Regularize" },
+  output: { label: "Output", color: "#d1789b", desc: "Loss + optim" },
+  group: { label: "Group", color: "#c081c4", desc: "Named sub-assembly" },
 };
 
 export const PALETTE: NodeKind[] = [

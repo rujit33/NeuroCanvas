@@ -72,9 +72,9 @@ export const sel = {
 
 export const btn = {
   validate: 'header.topbar button:has-text("Validate")',
-  exportPy: 'header.topbar button:has-text("⇩ .py")',
-  exportNb: 'header.topbar button:has-text("⇩ .ipynb")',
-  exportJson: 'header.topbar button:has-text("⇩ JSON")',
+  exportPy: 'header.topbar button:has-text("Python")',
+  exportNb: 'header.topbar button:has-text("Notebook")',
+  exportJson: 'header.topbar button:has-text("JSON")',
   importJson: 'header.topbar button[title="Load a visualML v1 JSON graph"]',
   guide: 'header.topbar button[title="JSON format guide"]',
   researchify: 'header.topbar button:has-text("Researchify")',
@@ -108,14 +108,35 @@ async function ownsPoint(target: Locator, x: number, y: number): Promise<boolean
 async function parkPointer(page: Page, target: Locator): Promise<{ x: number; y: number }> {
   let last = { x: 0, y: 0 };
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const { x, y } = await centre(target);
+    // Only scroll when the target is not already hittable where it sits:
+    // scrollIntoViewIfNeeded on a canvas block would move `.main` and push the
+    // block back under the dock that ensureVisible just panned it out of.
+    const here = await target.boundingBox();
+    const hittable =
+      !!here && (await ownsPoint(target, here.x + here.width / 2, here.y + here.height / 2));
+    const { x, y } = hittable
+      ? { x: here!.x + here!.width / 2, y: here!.y + here!.height / 2 }
+      : await centre(target);
     last = { x, y };
     if (attempt === 0) await page.mouse.move(Math.max(2, x - 120), Math.max(2, y - 80), { steps: 6 });
     await page.mouse.move(x, y, { steps: 12 });
     if (await ownsPoint(target, x, y)) return last;
     await page.waitForTimeout(120);
   }
-  throw new Error(`pointer could not settle over target (last tried ${last.x},${last.y})`);
+  const blocker = await page.evaluate(
+    ([x, y]) => {
+      const el = document.elementFromPoint(x as number, y as number);
+      const chain: string[] = [];
+      for (let e = el; e && chain.length < 5; e = e.parentElement) {
+        chain.push(`${e.tagName.toLowerCase()}.${String(e.className).split(" ")[0] || "-"}`);
+      }
+      return chain.join(" < ") || "nothing";
+    },
+    [last.x, last.y],
+  );
+  throw new Error(
+    `pointer could not settle over target at ${Math.round(last.x)},${Math.round(last.y)} — hit ${blocker}`,
+  );
 }
 
 /** Move the OS-level pointer across the page, then press and release on the target. */
@@ -161,15 +182,8 @@ export async function ensureVisible(page: Page, targets: (string | Locator)[]) {
   const locs = targets.map((t) => (typeof t === "string" ? page.locator(sel.node(t)) : t));
   for (let attempt = 0; attempt < 10; attempt += 1) {
     await page.locator(sel.canvas).scrollIntoViewIfNeeded();
-    const canvas = (await page.locator(sel.canvas).boundingBox())!;
-    const view = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
-    // only the on-screen part of the canvas can receive pointer input
-    const vis = {
-      x: Math.max(canvas.x, 0),
-      y: Math.max(canvas.y, 0),
-      right: Math.min(canvas.x + canvas.width, view.w),
-      bottom: Math.min(canvas.y + canvas.height, view.h),
-    };
+    const v = await canvasViewport(page);
+    const vis = { x: v.left, y: v.top, right: v.right, bottom: v.bottom };
 
     const boxes = [];
     for (const l of locs) {
@@ -244,8 +258,18 @@ export async function clickNode(
   opts: { modifiers?: ("Shift" | "Control")[] } = {},
 ) {
   const loc = typeof id === "string" ? page.locator(sel.node(id)) : id;
-  await ensureVisible(page, [loc]);
-  await realClick(page, loc, opts);
+  let err: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await ensureVisible(page, [loc]);
+      await realClick(page, loc, opts);
+      return;
+    } catch (e) {
+      err = e; // a scroll or a re-render moved it; pan again and retry
+      await page.waitForTimeout(150);
+    }
+  }
+  throw err;
 }
 
 export async function doubleClickNode(page: Page, id: string | Locator) {
@@ -254,11 +278,65 @@ export async function doubleClickNode(page: Page, id: string | Locator) {
   await realDoubleClick(page, loc);
 }
 
-/** Drag a palette entry onto the canvas (native HTML5 drag-and-drop). */
-export async function dragPaletteBlock(page: Page, label: string, drop: { x: number; y: number }) {
+/**
+ * Drag a palette entry onto the canvas (native HTML5 drag-and-drop).
+ * `at` is a fraction of the canvas, resolved *after* the palette item is in
+ * view: on the phone layout `.main` scrolls, so a point measured beforehand is
+ * stale by the time the drag starts.
+ */
+export async function dragPaletteBlock(
+  page: Page,
+  label: string,
+  at: { fx: number; fy: number },
+) {
   const item = page.locator(".palette-item", { hasText: label }).first();
   const from = await parkPointer(page, item);
+  const drop = await visibleCanvasPoint(page, at.fx, at.fy);
   await realDrag(page, from, drop);
+  return drop;
+}
+
+/**
+ * The part of the canvas that can actually receive a pointer: its own rect
+ * intersected with the viewport *and* with every clipping ancestor. On the
+ * phone layout `.main` is the scroller, so most of the canvas box lies outside
+ * its clip and a naive rect would aim the mouse at the dock below.
+ */
+export async function canvasViewport(page: Page) {
+  return page.evaluate(() => {
+    const el = document.querySelector(".canvas")!;
+    let r = el.getBoundingClientRect();
+    let left = r.left;
+    let top = r.top;
+    let right = r.right;
+    let bottom = r.bottom;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflow === "visible" && cs.overflowX === "visible" && cs.overflowY === "visible") {
+        continue;
+      }
+      const pr = p.getBoundingClientRect();
+      left = Math.max(left, pr.left);
+      top = Math.max(top, pr.top);
+      right = Math.min(right, pr.right);
+      bottom = Math.min(bottom, pr.bottom);
+    }
+    left = Math.max(left, 0);
+    top = Math.max(top, 0);
+    right = Math.min(right, window.innerWidth);
+    bottom = Math.min(bottom, window.innerHeight);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  });
+}
+
+/** A point inside the hittable part of the canvas, given canvas fractions. */
+export async function visibleCanvasPoint(page: Page, fx: number, fy: number) {
+  const v = await canvasViewport(page);
+  const left = v.left + 8;
+  const top = v.top + 8;
+  const right = v.right - 8;
+  const bottom = v.bottom - 8;
+  return { x: left + (right - left) * fx, y: top + (bottom - top) * fy };
 }
 
 /**

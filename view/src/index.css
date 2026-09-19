@@ -1,5 +1,81 @@
-/* Minimal reset — the studio theme lives in App.css. */
-* {
+/* ------------------------------------------------------------------ *
+ * VisualML Studio — foundation: fonts, tokens, reset, base elements.
+ * Component layout lives in App.css.
+ * ------------------------------------------------------------------ */
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-latin.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/plex-mono-400-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/plex-mono-600-latin.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* --- surfaces: neutral graphite, deliberately no blue cast --- */
+  --bg: #0b0b0c;
+  --surface: #101012;
+  --surface-2: #16171a;
+  --surface-3: #1d1e22;
+  --canvas: #08080a;
+
+  /* --- hairlines do the chunking, not shadows --- */
+  --line: #212227;
+  --line-2: #2c2e34;
+  --line-3: #3a3d45;
+
+  /* --- ink ramp --- */
+  --ink: #ecedee;
+  --ink-2: #a2a5ac;
+  --ink-3: #6b6f77;
+  --ink-4: #4a4d55;
+
+  /* --- one accent, signal amber --- */
+  --accent: #ffb02e;
+  --accent-hi: #ffc766;
+  --accent-ink: #1a1200;
+  --accent-wash: rgba(255, 176, 46, 0.12);
+  --accent-line: rgba(255, 176, 46, 0.42);
+
+  /* --- two semantic hues, nothing more --- */
+  --ok: #57c98a;
+  --ok-wash: rgba(87, 201, 138, 0.12);
+  --danger: #ff6b5e;
+  --danger-wash: rgba(255, 107, 94, 0.12);
+
+  /* --- type --- */
+  --ui: "Space Grotesk", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* --- motion: one curve, two durations --- */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --fast: 120ms var(--ease);
+  --med: 180ms var(--ease);
+
+  /* --- metrics: tight radii, never pill-soft --- */
+  --r-1: 4px;
+  --r-2: 6px;
+  --r-3: 9px;
+  --ctl: 30px;
+}
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -11,9 +87,79 @@ body,
 
 body {
   margin: 0;
-  background: #0b0f17;
-  color: #e5e7eb;
-  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 14px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  font-feature-settings: "ss01", "ss02";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   overflow: hidden;
+}
+
+/* Numbers and identifiers are data: always mono, always aligned. */
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+}
+
+/* Focus is a deliberate 2px amber ring, keyboard only. */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: var(--r-1);
+}
+
+/* Scrollbars belong to the chassis, not the OS. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-3) transparent;
+}
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-2);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--line-3);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+svg {
+  display: block;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

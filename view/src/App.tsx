@@ -10,6 +10,7 @@ import {
 import ConfigPanel from "./components/ConfigPanel";
 import LogsPanel from "./components/LogsPanel";
 import GroupNode from "./components/GroupNode";
+import { Icon, KindGlyph } from "./components/Icon";
 import MlNode from "./components/MlNode";
 import DiagramModal from "./researchify/DiagramModal";
 import {
@@ -1010,6 +1011,15 @@ function Studio() {
     (inputNode?.data as { params?: Record<string, unknown> } | undefined)
       ?.params?.batch_size ?? 64;
 
+  /* Tone for the status line, read off the message the handlers already set. */
+  const noticeTone = busy
+    ? "is-busy"
+    : /^Invalid|failed/i.test(notice)
+      ? "is-bad"
+      : notice
+        ? "is-ok"
+        : "";
+
   const palItems = (Object.keys(KIND_META) as NodeKind[]).filter((k) => {
     if (k === "group") return false;
     const q = palQuery.trim().toLowerCase();
@@ -1026,59 +1036,104 @@ function Studio() {
     <div className="studio">
       <header className="topbar">
         <div className="brand">
-          ◈ VisualML <span className="poc">dynamic</span>
+          <span className="brand-mark">
+            <Icon name="spark" size={13} />
+          </span>
+          <span className="brand-name">VisualML</span>
+          <span className="poc">dynamic</span>
         </div>
         <div className="controls">
-          <label>
-            epochs{" "}
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={epochs}
-              onChange={(e) => setEpochs(Number(e.target.value))}
-            />
-          </label>
-          <label title="Batch size lives on the input block">
-            batches <input type="number" value={String(batchSize)} readOnly />
-          </label>
-          <select
-            value={saveFormat}
-            onChange={(e) => setSaveFormat(e.target.value)}
-            title="Save file type"
-          >
-            <option value="pt">.pt</option>
-            <option value="pth">.pth</option>
-            <option value="pkl">.pkl</option>
-          </select>
-          {/* <select value={saveMode} onChange={(e) => setSaveMode(e.target.value)} title="Save weights only or full checkpoint">
-            <option value="weights_only">weights only</option>
-            <option value="full">full training data</option>
-          </select> */}
-          <button onClick={() => validate()} disabled={busy}>
-            Validate
-          </button>
+          <div className="ctl-group">
+            <label title="Epochs to train for">
+              epochs
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={epochs}
+                onChange={(e) => setEpochs(Number(e.target.value))}
+              />
+            </label>
+            <label title="Batch size lives on the input block">
+              batches <input type="number" value={String(batchSize)} readOnly />
+            </label>
+            <select
+              value={saveFormat}
+              onChange={(e) => setSaveFormat(e.target.value)}
+              title="Save file type"
+            >
+              <option value="pt">.pt</option>
+              <option value="pth">.pth</option>
+              <option value="pkl">.pkl</option>
+            </select>
+            {/* <select value={saveMode} onChange={(e) => setSaveMode(e.target.value)} title="Save weights only or full checkpoint">
+              <option value="weights_only">weights only</option>
+              <option value="full">full training data</option>
+            </select> */}
+          </div>
 
-          {/* UNCOMMENT THESE TO SHOW TRAIN BUTTON  */}
-          {/* Train hidden to protect backend load */}
-          {/* <button className="primary" onClick={train} disabled={busy}>▶ Train</button> */}
-          <button onClick={() => doExport("python")}>⇩ .py</button>
-          <button onClick={() => doExport("notebook")}>⇩ .ipynb</button>
-          <button onClick={exportJson} title="Save canvas as visualML v1 JSON">
-            ⇩ JSON
-          </button>
-          <button
-            onClick={() => fileRef.current?.click()}
-            title="Load a visualML v1 JSON graph"
-          >
-            ⇧ Import
-          </button>
-          <button onClick={() => setShowGuide(true)} title="JSON format guide">
-            i
-          </button>
-          <button onClick={() => setShowResearchify(true)} title="Export a publication-ready diagram">
-            🖼 Researchify
-          </button>
+          <div className="ctl-group is-primary">
+            <button
+              className="primary"
+              onClick={() => validate()}
+              disabled={busy}
+              title="Trace the graph and report shapes"
+            >
+              <Icon name="check" size={13} />
+              {busy ? "Validating" : "Validate"}
+            </button>
+
+            {/* UNCOMMENT THESE TO SHOW TRAIN BUTTON  */}
+            {/* Train hidden to protect backend load */}
+            {/* <button className="primary" onClick={train} disabled={busy}><Icon name="spark" size={13} />Train</button> */}
+          </div>
+
+          <div className="ctl-group">
+            <button
+              onClick={() => doExport("python")}
+              title="Export a standalone model.py"
+            >
+              <Icon name="download" size={13} />
+              Python
+            </button>
+            <button
+              onClick={() => doExport("notebook")}
+              title="Export a runnable model.ipynb"
+            >
+              <Icon name="download" size={13} />
+              Notebook
+            </button>
+            <button onClick={exportJson} title="Save canvas as visualML v1 JSON">
+              <Icon name="download" size={13} />
+              JSON
+            </button>
+            <button
+              onClick={() => fileRef.current?.click()}
+              title="Load a visualML v1 JSON graph"
+            >
+              <Icon name="upload" size={13} />
+              Import
+            </button>
+          </div>
+
+          <div className="ctl-group">
+            <button
+              className="icon-only"
+              onClick={() => setShowGuide(true)}
+              title="JSON format guide"
+              aria-label="JSON format guide"
+            >
+              <Icon name="info" size={14} />
+            </button>
+            <button
+              onClick={() => setShowResearchify(true)}
+              title="Export a publication-ready diagram"
+            >
+              <Icon name="figure" size={13} />
+              Researchify
+            </button>
+          </div>
+
           <input
             ref={fileRef}
             type="file"
@@ -1088,17 +1143,18 @@ function Studio() {
           />
           {job?.save_path && (
             <a className="btn" href={`${API}/api/download/${job.job_id}`}>
-              ⇩ model.{saveFormat}
+              <Icon name="download" size={13} />
+              model.{saveFormat}
             </a>
           )}
         </div>
       </header>
 
       {notice && (
-        <div className="notice">
+        <div className={`notice ${noticeTone}`.trim()} role="status">
           <span title={notice}>{notice}</span>
-          <button onClick={() => setNotice("")} title="Dismiss">
-            ×
+          <button onClick={() => setNotice("")} title="Dismiss" aria-label="Dismiss">
+            <Icon name="close" size={12} />
           </button>
         </div>
       )}
@@ -1136,16 +1192,19 @@ function Studio() {
           disabled={selectedIds.length === 0}
           title="Group selected blocks (Shift+click / box-select)"
         >
-          ⧉ Group ({selectedIds.length})
+          <Icon name="group" size={13} />
+          Group ({selectedIds.length})
         </button>
       </div>
 
       <div className="main">
         <aside className="palette">
           <div className="palette-search">
+            <Icon name="search" size={13} />
             <input
               type="text"
-              placeholder="Search blocks… (conv, pool, …)"
+              placeholder="Search blocks"
+              aria-label="Search blocks"
               value={palQuery}
               onChange={(e) => setPalQuery(e.target.value)}
             />
@@ -1159,12 +1218,13 @@ function Studio() {
                 onDragStart={(e) =>
                   e.dataTransfer.setData("application/visualml", k)
                 }
-                style={{ borderLeftColor: KIND_META[k].color }}
+                style={{ "--kind": KIND_META[k].color } as React.CSSProperties}
                 title="Drag onto the canvas"
               >
-                <b style={{ color: KIND_META[k].color }}>
-                  {KIND_META[k].label}
-                </b>
+                <span className="palette-glyph">
+                  <KindGlyph kind={k} size={14} />
+                </span>
+                <b>{KIND_META[k].label}</b>
                 <small>{KIND_META[k].desc}</small>
               </div>
             ))}
@@ -1173,9 +1233,10 @@ function Studio() {
             )}
           </div>
           <div className="palette-hint">
-            Drag blocks onto the canvas, wire them freely. Click a wire to
-            select it, then press Delete or remove it from the inspector.
-            Shift+click or box-select, then ⧉ Group.
+            <b>How it works</b>
+            Drag a block onto the canvas and wire the handles. Click a wire to select
+            it, then <kbd>Del</kbd> or remove it from the inspector.{" "}
+            <kbd>Shift</kbd>-click or box-select, then Group.
           </div>
         </aside>
 
@@ -1206,7 +1267,7 @@ function Studio() {
             selectionKeyCode="Shift"
             panOnDrag
           >
-            <Background />
+            <Background gap={20} size={1} color="#1b1c20" />
             <Controls />
             <MiniMap />
           </ReactFlow>
@@ -1228,107 +1289,71 @@ function Studio() {
       </div>
 
       {showGuide && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.6)",
-            zIndex: 50,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 16,
-          }}
-          onClick={() => setShowGuide(false)}
-        >
+        <div className="overlay" onClick={() => setShowGuide(false)}>
           <div
-            className="panel"
-            style={{
-              maxWidth: 560,
-              width: "100%",
-              maxHeight: "85dvh",
-              overflowY: "auto",
-              border: "1px solid var(--border)",
-              borderRadius: 10,
-            }}
+            className="dialog"
+            role="dialog"
+            aria-label="visualML v1 JSON format"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3>visualML v1 JSON format</h3>
-            <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+            <div className="dialog-head">
+              <Icon name="info" size={15} />
+              <h3>visualML v1 JSON format</h3>
+              <span className="spacer" />
+              <div className="tabs">
+                <button
+                  aria-selected={guideTab === "format"}
+                  onClick={() => setGuideTab("format")}
+                >
+                  Format
+                </button>
+                <button
+                  aria-selected={guideTab === "nodes"}
+                  onClick={() => setGuideTab("nodes")}
+                >
+                  Available Nodes
+                </button>
+              </div>
               <button
-                style={
-                  guideTab === "format"
-                    ? { borderColor: "var(--accent)", color: "var(--accent)" }
-                    : undefined
-                }
-                onClick={() => setGuideTab("format")}
+                className="icon-only ghost"
+                onClick={() => setShowGuide(false)}
+                title="Close"
+                aria-label="Close"
               >
-                Format
-              </button>
-              <button
-                style={
-                  guideTab === "nodes"
-                    ? { borderColor: "var(--accent)", color: "var(--accent)" }
-                    : undefined
-                }
-                onClick={() => setGuideTab("nodes")}
-              >
-                Available Nodes
+                <Icon name="close" size={14} />
               </button>
             </div>
-            {guideTab === "format" ? (
-              <>
-                <p className="muted">
-                  Top level{" "}
-                  <code>{"{version, app, exportedAt, nodes, edges}"}</code>.
-                  Node:{" "}
-                  <code>
-                    {
-                      "{id, type: ml|group, position: {x,y}, parentId?, data: {kind, params, name?}}"
-                    }
-                  </code>{" "}
-                  — <code>kind</code> is an open-ended block-type string with a{" "}
-                  <code>params</code> object. Edge:{" "}
-                  <code>{"{id, source, target}"}</code>. Unknown kinds load
-                  as-is.
-                </p>
-                <pre
-                  className="logs-pre"
-                  style={{ height: "auto", marginBottom: 8 }}
-                >
-                  {GUIDE_EXAMPLE}
-                </pre>
-                <p className="muted">{GUIDE_PROMPT}</p>
-                <button
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(GUIDE_COPY);
-                    setNotice("Format guide copied");
-                  }}
-                >
-                  Copy guide
-                </button>
-              </>
-            ) : (
-              <>
-                <div
-                  style={{
-                    maxHeight: "50dvh",
-                    overflowY: "auto",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                  }}
-                >
+
+            <div className="dialog-body">
+              {guideTab === "format" ? (
+                <>
+                  <p>
+                    Top level <code>{"{version, app, exportedAt, nodes, edges}"}</code>. Node:{" "}
+                    <code>
+                      {"{id, type: ml|group, position: {x,y}, parentId?, data: {kind, params, name?}}"}
+                    </code>{" "}
+                    where <code>kind</code> is an open-ended block type with a <code>params</code>{" "}
+                    object. Edge: <code>{"{id, source, target}"}</code>. Unknown kinds load as-is.
+                  </p>
+                  <pre className="code-block">{GUIDE_EXAMPLE}</pre>
+                  <p className="muted">{GUIDE_PROMPT}</p>
+                </>
+              ) : (
+                <div className="node-catalog">
                   {PALETTE.map((k) => (
-                    <div key={k}>
-                      <div style={{ fontSize: 13 }}>
-                        <code>{k}</code>
-                        <span className="muted">
-                          {" "}
-                          — {KIND_META[k]?.desc ?? "block"}
+                    <div
+                      key={k}
+                      className="node-catalog-item"
+                      style={{ "--kind": KIND_META[k]?.color } as React.CSSProperties}
+                    >
+                      <header>
+                        <span className="glyph">
+                          <KindGlyph kind={k} size={13} />
                         </span>
-                      </div>
-                      <pre className="logs-pre" style={{ height: "auto" }}>
+                        <code>{k}</code>
+                        <span className="muted small">{KIND_META[k]?.desc ?? "block"}</span>
+                      </header>
+                      <pre className="code-block">
                         {JSON.stringify({
                           id: `${k}-1`,
                           type: "ml",
@@ -1339,8 +1364,22 @@ function Studio() {
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+
+            <div className="dialog-foot">
+              {guideTab === "format" ? (
                 <button
-                  style={{ marginTop: 8 }}
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(GUIDE_COPY);
+                    setNotice("Format guide copied");
+                  }}
+                >
+                  <Icon name="download" size={13} />
+                  Copy guide
+                </button>
+              ) : (
+                <button
                   onClick={async () => {
                     const catalog = PALETTE.map(
                       (k) =>
@@ -1350,11 +1389,13 @@ function Studio() {
                     setNotice("Node catalog copied");
                   }}
                 >
+                  <Icon name="download" size={13} />
                   Copy all
                 </button>
-              </>
-            )}
-            <button onClick={() => setShowGuide(false)}>Close</button>
+              )}
+              <span className="spacer" />
+              <button onClick={() => setShowGuide(false)}>Close</button>
+            </div>
           </div>
         </div>
       )}

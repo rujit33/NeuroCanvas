@@ -48,7 +48,7 @@ test("SW-01…SW-08 every view renders clean", async ({ page }) => {
 
   // SW-03/SW-04 guide modal, both tabs
   await realClick(page, page.locator(btn.guide));
-  const guide = page.locator("div.panel", { hasText: "visualML v1 JSON format" });
+  const guide = page.locator('div.dialog[aria-label="visualML v1 JSON format"]');
   await expect(guide).toBeVisible();
   await noHorizontalOverflow(page, "guide modal / format tab");
   await realClick(page, guide.locator('button:has-text("Available Nodes")'));
@@ -63,7 +63,7 @@ test("SW-01…SW-08 every view renders clean", async ({ page }) => {
   await realClick(page, page.locator(btn.group));
   const groupCard = page.locator(sel.groupNodes);
   await expect(groupCard).toHaveCount(1);
-  await expect(page.locator(sel.panel)).toContainText("🗂 Group");
+  await expect(page.locator(sel.panel)).toContainText("Group");
 
   // dashed portal stubs at root
   const dashed = await page

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Edge, Node } from "reactflow";
+import { Icon } from "../components/Icon";
 import { nodeIdFromMessage, type ValidateErrorInfo } from "../graph";
 import { fetchDiagram, svgBlobToPng } from "./api";
 
@@ -113,90 +114,103 @@ export default function DiagramModal({ nodes, edges, onClose, onRevealNode }: Pr
   };
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.6)",
-        zIndex: 50,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 16,
-      }}
-      onClick={onClose}
-    >
+    <div className="overlay" onClick={onClose}>
       <div
-        className="panel"
-        style={{
-          maxWidth: 560,
-          width: "100%",
-          maxHeight: "85dvh",
-          overflowY: "auto",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-        }}
+        className="dialog"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="Researchify diagram"
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <h3 style={{ margin: 0 }}>🖼 Researchify diagram</h3>
-          <span className="spacer" style={{ flex: 1 }} />
-          <button onClick={onClose} title="Close" style={{ width: "auto" }}>
-            ×
+        <div className="dialog-head">
+          <Icon name="figure" size={15} />
+          <h3>Researchify diagram</h3>
+          <span className="spacer" />
+          <button className="icon-only ghost" onClick={onClose} title="Close" aria-label="Close">
+            <Icon name="close" size={14} />
           </button>
         </div>
-        {status === "loading" && <p className="muted">Rendering diagram…</p>}
-        {status === "error" && (
-          <>
-            <div className="notice">
-              <span title={errMsg}>{errMsg}</span>
-              {errNodeId && (
-                <button
-                  onClick={() => {
-                    onRevealNode(errNodeId);
-                    onClose();
-                  }}
-                  title="Jump to the failing block"
-                >
-                  Reveal {errNodeId}
-                </button>
-              )}
+
+        <div className="dialog-body">
+          {status === "loading" && (
+            <div className="skeleton" aria-busy="true" aria-live="polite">
+              <div className="skeleton-stack">
+                <div className="skeleton-block" />
+                <div className="skeleton-link" />
+                <div className="skeleton-block" />
+                <div className="skeleton-link" />
+                <div className="skeleton-block" />
+              </div>
+              <span className="skeleton-label">Rendering diagram…</span>
             </div>
-            <button onClick={() => void load()}>Retry</button>
-          </>
-        )}
-        {status === "done" && blobUrl && (
-          <>
-            <img
-              src={blobUrl}
-              alt="Model diagram preview"
-              style={{ width: "100%", height: "auto", borderRadius: 6 }}
-            />
-            <p className="muted" style={{ margin: "8px 0 0" }}>
-              The .drawio download opens in draw.io / diagrams.net — same diagram as above.
-            </p>
-          </>
-        )}
-        {dlErr && (
-          <div className="notice" style={{ marginTop: 10 }}>
-            <span title={dlErr}>{dlErr}</span>
-            <button onClick={() => setDlErr("")} title="Dismiss">
-              ×
-            </button>
-          </div>
-        )}
-        <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+          )}
+
+          {status === "error" && (
+            <>
+              <div className="notice is-bad">
+                <span title={errMsg}>{errMsg}</span>
+                {errNodeId && (
+                  <button
+                    onClick={() => {
+                      onRevealNode(errNodeId);
+                      onClose();
+                    }}
+                    title="Jump to the failing block"
+                  >
+                    Reveal {errNodeId}
+                  </button>
+                )}
+              </div>
+              <div className="empty">
+                <Icon name="figure" size={20} />
+                <span className="empty-title">Nothing to draw yet</span>
+                <p>
+                  The figure mirrors a graph the engine can trace. Fix the block above, then render
+                  again.
+                </p>
+                <button onClick={() => void load()}>
+                  <Icon name="retry" size={13} />
+                  Retry
+                </button>
+              </div>
+            </>
+          )}
+
+          {status === "done" && blobUrl && (
+            <>
+              <div className="diagram-frame">
+                <img src={blobUrl} alt="Model diagram preview" />
+              </div>
+              <p className="muted small">
+                A4, vector, with the traced tensor on every wire. The .drawio file opens in
+                draw.io / diagrams.net as editable shapes.
+              </p>
+            </>
+          )}
+
+          {dlErr && (
+            <div className="notice is-bad">
+              <span title={dlErr}>{dlErr}</span>
+              <button onClick={() => setDlErr("")} title="Dismiss" aria-label="Dismiss">
+                <Icon name="close" size={12} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="dialog-foot">
           <button onClick={() => void download("svg")} disabled={busy || status !== "done"}>
+            <Icon name="download" size={13} />
             Download SVG
           </button>
           <button onClick={() => void download("png")} disabled={busy || status !== "done"}>
+            <Icon name="download" size={13} />
             Download PNG
           </button>
           <button onClick={() => void download("drawio")} disabled={busy || status === "loading"}>
+            <Icon name="download" size={13} />
             Download draw.io
           </button>
+          <span className="spacer" />
           <button onClick={onClose}>Close</button>
         </div>
       </div>

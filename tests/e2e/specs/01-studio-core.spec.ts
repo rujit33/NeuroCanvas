@@ -19,19 +19,18 @@ import {
   realDrag,
   sel,
   test,
+  visibleCanvasPoint,
 } from "../helpers";
 import type { Page } from "@playwright/test";
 
 /** Shift+drag on the pane = ReactFlow box selection (selectionKeyCode="Shift"). */
 async function boxSelectAll(page: Page) {
-  const box = (await page.locator(sel.canvas).boundingBox())!;
+  // clamp to the visible canvas: on the phone layout `.main` scrolls, so part
+  // of the canvas can sit outside the viewport and the marquee would be cut
+  const from = await visibleCanvasPoint(page, 0.01, 0.01);
+  const to = await visibleCanvasPoint(page, 0.99, 0.99);
   await page.keyboard.down("Shift");
-  await realDrag(
-    page,
-    { x: box.x + 6, y: box.y + 6 },
-    { x: box.x + box.width - 6, y: box.y + box.height - 6 },
-    24,
-  );
+  await realDrag(page, from, to, 24);
   await page.keyboard.up("Shift");
 }
 
@@ -129,10 +128,7 @@ test("ST-04 invalid graph reports stage, node and hint, then reveals the block",
 });
 
 test("ST-05 palette drag-and-drop creates a configured block", async ({ page }) => {
-  const canvas = (await page.locator(sel.canvas).boundingBox())!;
-  const drop = { x: canvas.x + canvas.width * 0.45, y: canvas.y + canvas.height * 0.7 };
-
-  await dragPaletteBlock(page, "Dropout", drop);
+  await dragPaletteBlock(page, "Dropout", { fx: 0.45, fy: 0.7 });
 
   await expect(page.locator(sel.nodes)).toHaveCount(8);
   const dropout = page.locator(sel.nodes).filter({ hasText: "Regularize" });
@@ -166,9 +162,7 @@ test("ST-05b dropped block lands under the cursor at any zoom or pan", async ({ 
     "the viewport must actually be transformed for this to prove anything",
   ).toBeGreaterThan(20);
 
-  const canvas = (await page.locator(sel.canvas).boundingBox())!;
-  const drop = { x: canvas.x + canvas.width * 0.5, y: canvas.y + canvas.height * 0.5 };
-  await dragPaletteBlock(page, "Dropout", drop);
+  const drop = await dragPaletteBlock(page, "Dropout", { fx: 0.5, fy: 0.5 });
 
   const dropout = page.locator(sel.nodes).filter({ hasText: "Regularize" });
   await expect(dropout).toHaveCount(1);
@@ -409,7 +403,7 @@ test("ST-23 exporting an invalid graph fails loudly", async ({ page, diagnostics
 test("ST-24 JSON format guide, both tabs, and clipboard copy", async ({ page }) => {
   await realClick(page, page.locator(btn.guide));
 
-  const guide = page.locator("div.panel", { hasText: "visualML v1 JSON format" });
+  const guide = page.locator('div.dialog[aria-label="visualML v1 JSON format"]');
   await expect(guide).toBeVisible();
   await expect(guide.locator("pre").first()).toContainText('"app": "visualML"');
 
