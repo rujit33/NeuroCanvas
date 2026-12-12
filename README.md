@@ -227,6 +227,10 @@ are element-add and need matching shapes. Training jobs live in memory in a sing
 bounded, but with no queue, no auth and no persistence across restarts. Researchify fits one A4
 page rather than paginating. The full list is in [implementation.md §11](implementation.md).
 
+
+![Image description](rujit33-neurocanvas-diagram.png)
+
+
 ---
 
 ## License
